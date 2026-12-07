@@ -83,30 +83,6 @@ describe("TaskCard — the footer numbers", () => {
     return footer().exists() ? footer().text().replace(/\s+/g, " ").trim() : null
   }
 
-  it("offers all seven explicit statuses and applies a Ready to Merge selection from the card menu", async () => {
-    mockBridgeIPC({"tasks:move-by-order": vi.fn().mockResolvedValue({})})
-    const {useTasksStore} = await import("../../../../src/renderer/src/stores/tasks")
-    const tasks = useTasksStore()
-    const task = makeTask({status: "ready_for_agent", scheduled: null})
-    tasks.tasks = [task]
-    tasks.activeDay = "2030-01-02"
-    await setup(task)
-    const menu = wrapper.findComponent({name: "BaseContextMenu"})
-    const statusMenu = menu.props("items").find((item) => item.value === "status")
-    expect(statusMenu.children.map((item) => item.value)).toEqual([
-      "backlog",
-      "todo",
-      "ready_for_agent",
-      "in_progress",
-      "ready_to_merge",
-      "done",
-      "cancelled",
-    ])
-    menu.vm.$emit("select", {item: statusMenu.children.find((item) => item.value === "ready_to_merge"), parent: {item: statusMenu}})
-    await flushPromises()
-    expect(tasks.findTaskById(task.id)).toMatchObject({status: "ready_to_merge", scheduled: {date: "2030-01-02"}})
-  })
-
   it("counts_a_tasks_comments_even_when_it_carries_no_estimate", async () => {
     await setup(makeTask(), {"task-1": 3})
 
@@ -683,5 +659,184 @@ describe("TaskCard — Copy menu", () => {
 
     expect(clipboard.read()).toBe("version: 1\nid: task-2\ncontent: Other task\nsubtasks: []\n")
     expect(bridge["toast:publish"]).toHaveBeenCalledExactlyOnceWith({type: "success", message: "Task copied to clipboard"})
+  })
+})
+
+describe("TaskCard — Status menu", () => {
+  let wrapper = null
+  let propertyWrapper = null
+  let bridge = null
+
+  beforeEach(() => {
+    bridge = mockBridgeIPC({
+      "tasks:update": vi.fn().mockResolvedValue({}),
+      "tasks:move-by-order": vi.fn().mockResolvedValue({}),
+    })
+    setActivePinia(createPinia())
+  })
+
+  afterEach(() => {
+    wrapper?.unmount()
+    wrapper = null
+    propertyWrapper?.unmount()
+    propertyWrapper = null
+  })
+
+  async function openStatusMenu(task, {boardMode} = {}) {
+    const {useSettingsStore} = await import("../../../../src/renderer/src/stores/settings")
+    const {useTasksStore} = await import("../../../../src/renderer/src/stores/tasks")
+    const {default: TaskCard} = await import("../../../../src/renderer/src/ui/modules/TaskBoard/{fragments}/TaskCard/TaskCard.vue")
+
+    const settings = useSettingsStore()
+    await flushPromises()
+    if (boardMode) settings.settings = {...settings.settings, appearance: {boardMode}}
+
+    const tasks = useTasksStore()
+    tasks.tasks = [task]
+    tasks.activeDay = "2030-01-02"
+
+    wrapper = mount(TaskCard, {props: {task}, attachTo: document.body, global: {directives: {tooltip: {}}}})
+    await nextTick()
+
+    await wrapper.get(`#${task.id}`).trigger("contextmenu", {clientX: 10, clientY: 10})
+    await nextTick()
+
+    const statusItem = document.body.querySelector('[data-menu-item="status"]')
+    expect(statusItem).not.toBeNull()
+    statusItem.dispatchEvent(new MouseEvent("mouseenter"))
+    await nextTick()
+
+    return {tasks, settings}
+  }
+
+  function statusComboboxRows() {
+    return Array.from(document.body.querySelectorAll("[data-active]"))
+  }
+
+  it("renders StatusCombobox in the Status submenu with semantic colored icons matching StatusProperty and a gray checkmark without row highlight [menus#card-status-matches-editor]", async () => {
+    const {TASK_COLUMNS} = await import("../../../../src/renderer/src/constants/ui")
+    const {default: StatusCombobox} = await import("../../../../src/renderer/src/ui/common/(comboboxes)/StatusCombobox.vue")
+    const {default: StatusProperty} =
+      await import("../../../../src/renderer/src/ui/modules/RightPanel/{fragments}/Details/{fragments}/(properties)/StatusProperty.vue")
+
+    const task = makeTask({status: "in_progress"})
+    await openStatusMenu(task)
+
+    const menu = wrapper.findComponent({name: "BaseContextMenu"})
+    const statusMenu = menu.props("items").find((item) => item.value === "status")
+    expect(statusMenu).toEqual({value: "status", label: "Status", icon: "circle-pulse", children: true})
+
+    const cardCombobox = wrapper.findComponent(StatusCombobox)
+    expect(cardCombobox.exists()).toBe(true)
+    expect(document.body.querySelector('input[placeholder="Set status..."]')).not.toBeNull()
+
+    propertyWrapper = mount(StatusProperty, {props: {task}, attachTo: document.body})
+    await propertyWrapper.get("button").trigger("click")
+    await nextTick()
+    const propertyCombobox = propertyWrapper.getComponent(StatusCombobox)
+
+    expect(cardCombobox.props("options")).toEqual(propertyCombobox.props("options"))
+    expect(cardCombobox.props("status")).toBe(propertyCombobox.props("status"))
+
+    const rows = cardCombobox.findAll("[data-active]")
+    expect(rows.map((row) => row.text())).toEqual(["Backlog", "To Do", "In Progress", "Done", "Cancelled"])
+
+    for (const row of rows) {
+      const label = row.text()
+      const column = TASK_COLUMNS.find((item) => item.label === label)
+      const [statusIcon, checkIcon] = row.findAll("svg")
+
+      expect(statusIcon.find("use").attributes("href")).toBe(`#${column.icon}`)
+      for (const token of column.titleClass.split(" ")) expect(statusIcon.classes()).toContain(token)
+
+      expect(row.find("span").classes()).toEqual(["flex-1", "truncate"])
+      for (const highlight of ["bg-accent/10", "bg-error/10", "bg-info/10", "bg-success/10", "bg-warning/10", "bg-base-content/10"]) {
+        expect(row.classes()).not.toContain(highlight)
+      }
+
+      if (column.status === "in_progress") {
+        expect(checkIcon).toBeDefined()
+        expect(checkIcon.find("use").attributes("href")).toBe("#check")
+        expect(checkIcon.classes()).toContain("text-base-content/60")
+      } else {
+        expect(checkIcon).toBeUndefined()
+      }
+    }
+  })
+
+  it("filters status options by boardMode and tracks the grouped active status in normal mode [menus#card-status-matches-editor]", async () => {
+    const {default: StatusCombobox} = await import("../../../../src/renderer/src/ui/common/(comboboxes)/StatusCombobox.vue")
+    const {settings} = await openStatusMenu(makeTask({status: "ready_for_agent"}), {boardMode: "normal"})
+
+    const combobox = wrapper.getComponent(StatusCombobox)
+    expect(combobox.findAll("[data-active]").map((row) => row.text())).toEqual(["Backlog", "To Do", "In Progress", "Done", "Cancelled"])
+    expect(
+      combobox
+        .findAll("[data-active]")
+        .find((row) => row.find('use[href="#check"]').exists())
+        ?.text(),
+    ).toBe("Backlog")
+
+    settings.settings = {...settings.settings, appearance: {boardMode: "agents"}}
+    await nextTick()
+
+    const agentRows = combobox.findAll("[data-active]")
+    expect(agentRows.map((row) => row.text())).toEqual(["Backlog", "To Do", "Ready for Agent", "In Progress", "Ready to Merge", "Done", "Cancelled"])
+    const readyForAgentRow = agentRows.find((row) => row.text() === "Ready for Agent")
+    expect(readyForAgentRow.find('use[href="#check"]').exists()).toBe(true)
+    expect(readyForAgentRow.find("svg").classes()).toContain("text-error")
+    expect(
+      agentRows
+        .find((row) => row.text() === "Ready to Merge")
+        .find("svg")
+        .classes(),
+    ).toContain("text-info")
+  })
+
+  it("updates the task status including Ready to Merge in agents mode and closes the context menu [menus#card-status-matches-editor]", async () => {
+    const {default: StatusCombobox} = await import("../../../../src/renderer/src/ui/common/(comboboxes)/StatusCombobox.vue")
+    const task = makeTask({status: "ready_for_agent", scheduled: null})
+    const {tasks} = await openStatusMenu(task, {boardMode: "agents"})
+
+    const readyToMergeRow = statusComboboxRows().find((row) => row.textContent?.trim() === "Ready to Merge")
+    expect(readyToMergeRow).toBeDefined()
+    readyToMergeRow.click()
+    await flushPromises()
+
+    expect(tasks.findTaskById(task.id)).toMatchObject({status: "ready_to_merge", scheduled: {date: "2030-01-02"}})
+    expect(document.body.querySelector('[data-menu-item="status"]')).toBeNull()
+    expect(wrapper.findComponent(StatusCombobox).exists()).toBe(false)
+  })
+
+  it("updates a scheduled task status in normal mode and closes the context menu [menus#card-status-matches-editor]", async () => {
+    const {default: StatusCombobox} = await import("../../../../src/renderer/src/ui/common/(comboboxes)/StatusCombobox.vue")
+    const task = makeTask({status: "in_progress"})
+    const {tasks} = await openStatusMenu(task, {boardMode: "normal"})
+
+    const doneRow = statusComboboxRows().find((row) => row.textContent?.trim() === "Done")
+    expect(doneRow).toBeDefined()
+    doneRow.click()
+    await flushPromises()
+
+    expect(tasks.findTaskById(task.id)).toMatchObject({status: "done"})
+    expect(document.body.querySelector('[data-menu-item="status"]')).toBeNull()
+    expect(wrapper.findComponent(StatusCombobox).exists()).toBe(false)
+  })
+
+  it("closes the context menu without changing status when clicking the currently checked status [menus#card-status-matches-editor]", async () => {
+    const {default: StatusCombobox} = await import("../../../../src/renderer/src/ui/common/(comboboxes)/StatusCombobox.vue")
+    const task = makeTask({status: "in_progress", updatedAt: "2026-01-01T00:00:00.000Z"})
+    const {tasks} = await openStatusMenu(task, {boardMode: "normal"})
+
+    const currentRow = statusComboboxRows().find((row) => row.querySelector('use[href="#check"]'))
+    expect(currentRow?.textContent?.trim()).toBe("In Progress")
+    currentRow.click()
+    await flushPromises()
+
+    expect(document.body.querySelector('[data-menu-item="status"]')).toBeNull()
+    expect(wrapper.findComponent(StatusCombobox).exists()).toBe(false)
+    expect(bridge["tasks:update"]).not.toHaveBeenCalled()
+    expect(bridge["tasks:move-by-order"]).not.toHaveBeenCalled()
+    expect(tasks.findTaskById(task.id)).toMatchObject({status: "in_progress", updatedAt: "2026-01-01T00:00:00.000Z"})
   })
 })

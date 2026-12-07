@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {computed, toRef, useTemplateRef} from "vue"
 
-import {NO_PROJECT_ID, sortTags} from "@daily/protocol"
+import {boardColumnForStatus, NO_PROJECT_ID, sortTags} from "@daily/protocol"
 import {toDateLabel} from "@daily/std"
 
 import {useBoardCardGeometry} from "@/composables/useBoardCardGeometry"
@@ -10,6 +10,7 @@ import {useBranchesStore} from "@/stores/branches"
 import {useFilterStore} from "@/stores/filter"
 import {useMilestonesStore} from "@/stores/milestones"
 import {useProjectScopeStore} from "@/stores/project-scope"
+import {useSettingsStore} from "@/stores/settings"
 import {useSubtasksStore} from "@/stores/subtasks"
 import {useTagsStore} from "@/stores/tags"
 import {useTaskCommentsStore} from "@/stores/task-comments"
@@ -22,6 +23,7 @@ import TaskCalendar from "@/ui/common/(calendars)/TaskCalendar"
 import BranchCombobox from "@/ui/common/(comboboxes)/BranchCombobox.vue"
 import MilestoneCombobox from "@/ui/common/(comboboxes)/MilestoneCombobox.vue"
 import PriorityCombobox from "@/ui/common/(comboboxes)/PriorityCombobox.vue"
+import StatusCombobox from "@/ui/common/(comboboxes)/StatusCombobox.vue"
 import TagsCombobox from "@/ui/common/(comboboxes)/TagsCombobox.vue"
 import TaskLinkCombobox from "@/ui/common/(comboboxes)/TaskLinkCombobox.vue"
 import PriorityIcon from "@/ui/common/(icons)/PriorityIcon.vue"
@@ -39,7 +41,7 @@ import SubtaskChip from "./{fragments}/SubtaskChip.vue"
 import TagLine from "./{fragments}/TagLine.vue"
 
 import type {BaseContextMenuItem, BaseContextMenuSelectEvent} from "@/ui/base/BaseContextMenu"
-import type {Branch, Tag, Task, TaskRelationSets, TaskStatus} from "@daily/protocol"
+import type {Branch, Tag, Task, TaskRelationSets} from "@daily/protocol"
 
 const props = defineProps<{task: Task}>()
 
@@ -53,6 +55,7 @@ const milestonesStore = useMilestonesStore()
 const filterStore = useFilterStore()
 const branchesStore = useBranchesStore()
 const projectScopeStore = useProjectScopeStore()
+const settingsStore = useSettingsStore()
 
 const contextMenuRef = useTemplateRef<InstanceType<typeof BaseContextMenu>>("contextMenu")
 
@@ -87,22 +90,15 @@ const currentRelations = computed<TaskRelationSets>(() => {
     blocks: (related?.blocks ?? []).map((task) => task.id),
   }
 })
+const boardMode = computed(() => settingsStore.settings?.appearance?.boardMode ?? "normal")
+const statusOptions = computed(() => TASK_COLUMNS.filter((option) => boardColumnForStatus(option.status, boardMode.value) === option.status))
+const activeStatus = computed(() => boardColumnForStatus(props.task.status, boardMode.value))
 
 const {canMoveUp, canMoveDown, canMoveToTop, canMoveToBottom, ...taskModel} = useTaskModel(toRef(props, "task"))
 
 const menuItems = computed<BaseContextMenuItem[]>(() => {
   return [
-    {
-      value: "status",
-      label: "Status",
-      icon: "circle-pulse",
-      children: TASK_COLUMNS.map((column) => ({
-        value: column.status,
-        label: column.label,
-        icon: column.icon,
-        class: getStatusClass(column.status),
-      })),
-    },
+    {value: "status", label: "Status", icon: "circle-pulse", children: true},
     {value: "tags", label: "Tags", icon: "tags", children: true},
     {value: "reschedule", label: "Reschedule", icon: "calendar", children: true},
     ...(props.task.status === "ready_for_agent" && props.task.scheduled
@@ -178,19 +174,6 @@ async function onCardClick() {
   taskEditorStore.open(props.task.id)
 }
 
-function getStatusClass(status: TaskStatus) {
-  if (status !== props.task.status) return ""
-
-  if (status === "todo") return "text-base-content/80 hover:bg-base-content/10 bg-base-content/10"
-  if (status === "in_progress") return "text-accent hover:bg-accent/10 bg-accent/10"
-  if (status === "ready_for_agent") return "text-error hover:bg-error/10 bg-error/10"
-  if (status === "ready_to_merge") return "text-info hover:bg-info/10 bg-info/10"
-  if (status === "cancelled") return "text-warning hover:bg-warning/10 bg-warning/10 "
-  if (status === "done") return "text-success hover:bg-success/10 bg-success/10 "
-  if (status === "backlog") return "text-base-content hover:bg-base-content/10 bg-base-content/10 "
-  return ""
-}
-
 function onSelect(event: BaseContextMenuSelectEvent) {
   if (event.item.value === "move-top") taskModel.moveToTop()
   if (event.item.value === "move-up") taskModel.moveUp()
@@ -200,7 +183,6 @@ function onSelect(event: BaseContextMenuSelectEvent) {
   if (event.item.value === "duplicate") taskModel.duplicateTask()
   if (event.item.value === "copy-id") taskModel.copyTaskIdToClipboard()
   if (event.item.value === "copy-task") taskModel.copyTaskToClipboard()
-  if (event.parent && event.parent.item.value === "status") taskModel.changeStatus(event.item.value as TaskStatus)
 }
 
 async function onDeleteFromMenu() {
@@ -269,6 +251,10 @@ async function onLinkTask(side: keyof TaskRelationSets, taskId: Task["id"]) {
 
     <template #item-delete="item">
       <DeleteMenuItem :item="item" @select="onDeleteFromMenu" />
+    </template>
+
+    <template #child-status>
+      <StatusCombobox :options="statusOptions" :status="activeStatus" @update="taskModel.changeStatus" @close="contextMenuRef?.close()" />
     </template>
 
     <template #child-tags>
