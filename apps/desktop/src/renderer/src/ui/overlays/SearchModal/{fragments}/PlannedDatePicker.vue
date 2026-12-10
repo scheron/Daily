@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import {nextTick, useId, useTemplateRef} from "vue"
-import {useEventListener} from "@vueuse/core"
 
 import {getToday} from "@daily/std"
 
@@ -18,7 +17,7 @@ const options: {kind: PlannedDateFilter["kind"]; label: string}[] = [
   {kind: "undated", label: "Undated"},
 ]
 
-const props = defineProps<{days: Day[]; popupTarget: HTMLElement}>()
+defineProps<{days: Day[]; popupTarget: HTMLElement}>()
 const applied = defineModel<PlannedDateFilter>({required: true})
 
 let anchor: HTMLElement | null = null
@@ -72,15 +71,6 @@ function dismissDraft(): boolean {
   dismiss()
   return true
 }
-
-function onKeydown(event: KeyboardEvent) {
-  if (event.key !== "Escape" || !mode.value || !props.popupTarget.parentElement?.contains(event.target as Node)) return
-  event.preventDefault()
-  event.stopPropagation()
-  dismiss()
-}
-
-useEventListener(window, "keydown", onKeydown, {capture: true})
 
 defineExpose({dismissDraft})
 </script>

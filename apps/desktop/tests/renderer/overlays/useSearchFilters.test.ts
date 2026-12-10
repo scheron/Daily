@@ -2,6 +2,7 @@ import {effectScope, watch} from "vue"
 import {createPinia, disposePinia, setActivePinia} from "pinia"
 import {expect, it} from "vitest"
 
+import {useBranchesStore} from "@/stores/branches"
 import {useMilestonesStore} from "@/stores/milestones"
 import {useTagsStore} from "@/stores/tags"
 import {useTasksStore} from "@/stores/tasks"
@@ -9,7 +10,35 @@ import {useSearchFilters} from "@/ui/overlays/SearchModal/composables/useSearchF
 import {mockBridgeIPC} from "../../helpers/bridgeIPC"
 import {makeTask} from "../../helpers/taskFixtures"
 
-import type {Milestone, Tag} from "@daily/protocol"
+import type {Branch, Milestone, Tag} from "@daily/protocol"
+
+it.each(["project", "milestone"])("clears a deleted %s from the request without resetting the other filters", (kind) => {
+  mockBridgeIPC()
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  const scope = effectScope()
+  try {
+    const branchesStore = useBranchesStore()
+    const milestonesStore = useMilestonesStore()
+    const project = makeProject("a")
+    const milestone = makeMilestone("a")
+    branchesStore.branches = [project]
+    milestonesStore.milestones = [milestone]
+    const controls = scope.run(useSearchFilters)!
+    controls.toggleProject(project.id)
+    controls.toggleMilestone(milestone.id)
+    controls.toggleStatus("done")
+
+    const deletedAt = "2026-12-11T00:00:00Z"
+    if (kind === "project") branchesStore.branches = [{...project, deletedAt}]
+    else milestonesStore.milestones = [{...milestone, deletedAt}]
+
+    expect(controls.filters.value).toMatchObject({statuses: ["done"], [kind === "project" ? "projectIds" : "milestoneIds"]: []})
+  } finally {
+    scope.stop()
+    disposePinia(pinia)
+  }
+})
 
 it("keeps a selected name until its last live tag is removed", () => {
   mockBridgeIPC()
@@ -43,6 +72,7 @@ it("prunes only out-of-scope selections in the same change that narrows the proj
   const pinia = createPinia()
   setActivePinia(pinia)
   try {
+    useBranchesStore().branches = [makeProject("a"), makeProject("b")]
     useTagsStore().tags = [makeTag("a-shared", "a", "shared"), makeTag("b-shared", "b", "shared"), makeTag("b-only", "b", "only")]
     useMilestonesStore().milestones = [makeMilestone("a"), makeMilestone("b")]
     useTasksStore().tasks = [
@@ -80,6 +110,10 @@ it("prunes only out-of-scope selections in the same change that narrows the proj
 
 function makeTag(id: string, branchId: string, name: string): Tag {
   return {id, branchId, name, color: "red", createdAt: "", updatedAt: "", deletedAt: null}
+}
+
+function makeProject(id: string): Branch {
+  return {id, name: id, description: "", createdAt: "", updatedAt: "", deletedAt: null}
 }
 
 function makeMilestone(branchId: string): Milestone {

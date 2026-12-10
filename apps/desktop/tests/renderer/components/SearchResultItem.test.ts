@@ -92,6 +92,24 @@ describe("SearchResultItem", () => {
     }
   })
 
+  it("highlights a real phrase in a table cell and paragraph, not words split across cells", async () => {
+    const {default: SearchResultItem} = await import("../../../src/renderer/src/ui/overlays/SearchModal/{fragments}/SearchResultItem.vue")
+    const content = "| travel | docs |\n| --- | --- |\n| **Travel** docs | travel |\n\ndocs\n\nLater **travel** docs."
+    const wrapper = mount(SearchResultItem, {
+      props: {query: "travel docs", result: makeSearchResult({task: makeTask({content})})},
+      global: {directives: {tooltip: {}}},
+    })
+
+    try {
+      await nextTick()
+      expect(wrapper.findAll("th .markdown-search-highlight").map((mark) => mark.text())).toEqual([])
+      expect(wrapper.findAll("td .markdown-search-highlight").map((mark) => mark.text())).toEqual(["Travel", "docs"])
+      expect(wrapper.findAll(".markdown-line .markdown-search-highlight").map((mark) => mark.text())).toEqual(["travel", "docs"])
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
   it("wraps Tab from the last open-task button when its result has a tag", async () => {
     const {default: SearchResultItem} = await import("../../../src/renderer/src/ui/overlays/SearchModal/{fragments}/SearchResultItem.vue")
     const tag = {id: "work", name: "work", branchId: "main", color: "red", createdAt: "", updatedAt: "", deletedAt: null}

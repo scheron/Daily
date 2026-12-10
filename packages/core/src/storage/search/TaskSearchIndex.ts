@@ -60,7 +60,7 @@ export class TaskSearchIndex {
     return {
       id: task.id,
       content: task.content,
-      plainText: normalize(task.content),
+      plainText: normalize(task.content, Infinity),
       updatedAt: task.updatedAt,
       date: task.scheduled?.date ?? "",
     }

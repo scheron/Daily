@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import {computed, ref, useTemplateRef} from "vue"
+import {useEventListener} from "@vueuse/core"
 
 import {isMilestoneOverdue, milestoneCompletion} from "@daily/protocol"
 import {getToday, toDateLabel} from "@daily/std"
 
 import {useTaskColumns} from "@/composables/tasks/useTaskColumns"
+import {useBaseModal} from "@/composables/useBaseModal"
 import {TASK_COLUMNS} from "@/constants/ui"
 import {useMilestonesStore} from "@/stores/milestones"
 import BaseButton from "@/ui/base/BaseButton"
@@ -25,6 +27,7 @@ import FilterOption from "./{fragments}/FilterOption.vue"
 import PlannedDatePicker from "./{fragments}/PlannedDatePicker.vue"
 import SearchInput from "./{fragments}/SearchInput.vue"
 import SearchResultItem from "./{fragments}/SearchResultItem.vue"
+import {SEARCH_MODAL_ID} from "./constants"
 
 import type {TaskSearchResult} from "@daily/protocol"
 
@@ -33,6 +36,7 @@ type FilterGroup = "date" | "projects" | "milestones" | "tags" | "status"
 const emit = defineEmits<{close: []}>()
 
 const milestonesStore = useMilestonesStore()
+const {stack} = useBaseModal()
 
 const expanded = ref<FilterGroup | null>(null)
 const popupTargetRef = useTemplateRef("popupTarget")
@@ -80,6 +84,14 @@ function onBackdropClick() {
   if (!datePickerRef.value?.dismissDraft()) emit("close")
 }
 
+function onKeydown(event: KeyboardEvent) {
+  if (event.key !== "Escape") return
+  const top = stack.value.at(-1)
+  if (top?.id !== SEARCH_MODAL_ID || top.closing || !datePickerRef.value?.dismissDraft()) return
+  event.preventDefault()
+  event.stopPropagation()
+}
+
 function summarize(labels: string[], fallback: string) {
   if (labels.length > 1) return `${labels.length} selected`
   return labels[0] ?? fallback
@@ -97,6 +109,8 @@ async function navigateToTask(result: TaskSearchResult) {
 
   if (destination === "board" && (await revealTask(result.task.id))) highlightElement(result.task.id)
 }
+
+useEventListener(window, "keydown", onKeydown, {capture: true})
 </script>
 
 <template>

@@ -1,12 +1,70 @@
 import {effectScope, shallowRef} from "vue"
-import {expect, it, vi} from "vitest"
+import {createPinia, disposePinia, setActivePinia} from "pinia"
+import {afterEach, beforeEach, expect, it, vi} from "vitest"
 
+import {useTasksStore} from "@/stores/tasks"
 import {useSearch} from "@/ui/overlays/SearchModal/composables/useSearch"
 import {mockBridgeIPC} from "../../helpers/bridgeIPC"
 import {makeTask} from "../../helpers/taskFixtures"
 
 import type {SearchFilters} from "@/ui/overlays/SearchModal/types"
+import type {Changeset} from "@daily/core"
 import type {TaskSearchPage, TaskSearchRequest, TaskSearchResult} from "@daily/protocol"
+
+let pinia: ReturnType<typeof createPinia>
+
+beforeEach(() => {
+  pinia = createPinia()
+  setActivePinia(pinia)
+})
+
+afterEach(() => disposePinia(pinia))
+
+it("refreshes Done results on a committed task change and ignores the old page", async () => {
+  vi.useFakeTimers()
+  const scope = effectScope()
+  try {
+    let storedTask = makeTask({status: "done"})
+    const first = {task: storedTask, branch: null, score: 0}
+    const oldPage = Promise.withResolvers<TaskSearchPage>()
+    const subscribe = vi.fn<(callback: (changeset: Changeset) => void) => void>()
+    const request = vi.fn(async ({offset}: TaskSearchRequest) => {
+      if (offset) return oldPage.promise
+      if (storedTask.status === "done") return {items: [first], total: 2, revision: "before"}
+      return {items: [], total: 0, revision: "after"}
+    })
+    mockBridgeIPC({"search:page": request, "storage:on-changed": subscribe})
+    const tasksStore = useTasksStore()
+    tasksStore.tasks = [storedTask]
+    const search = scope.run(() => useSearch({statuses: ["done"]}))!
+    const [[broadcast]] = subscribe.mock.calls
+    await vi.advanceTimersByTimeAsync(0)
+    expect(search.items.value).toEqual([first])
+    expect(search.total.value).toBe(2)
+
+    search.loadMore()
+    tasksStore.tasks = [{...storedTask, status: "todo"}]
+    broadcast({subtasks: {removed: ["subtask"]}})
+    await vi.advanceTimersByTimeAsync(0)
+    expect(search.total.value).toBe(2)
+    expect(request).toHaveBeenCalledTimes(2)
+
+    storedTask = {...storedTask, status: "todo"}
+    broadcast({tasks: {upserted: [storedTask]}})
+    await vi.advanceTimersByTimeAsync(0)
+    expect(search.items.value).toEqual([])
+    expect(search.total.value).toBe(0)
+    expect(request).toHaveBeenLastCalledWith(expect.objectContaining({statuses: ["done"], offset: 0}))
+
+    oldPage.resolve({items: [first], total: 2, revision: "before"})
+    await vi.advanceTimersByTimeAsync(0)
+    expect(search.items.value).toEqual([])
+    expect(search.total.value).toBe(0)
+  } finally {
+    scope.stop()
+    vi.useRealTimers()
+  }
+})
 
 it("replaces an obsolete page when a new task moves the offset", async () => {
   vi.useFakeTimers()

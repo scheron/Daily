@@ -48,6 +48,18 @@ describe("StorageController — filtered task pages", () => {
     db?.close()
   })
 
+  it("finds a Markdown-formatted phrase beyond the first thousand characters", async () => {
+    const {db: database, taskModel, controller} = makeHarness()
+    db = database
+    const content = `${"A long opening paragraph. ".repeat(50)}\n\nRemember **Travel** docs.`
+    const task = taskModel.createTask(makeTaskInput({content}))
+    await controller.searchService.initializeIndex()
+
+    const page = await controller.searchTaskPage({query: "travel docs"})
+    expect(page.total).toBe(1)
+    expect(page.items.map((result) => result.task.id)).toEqual([task.id])
+  })
+
   it.each(["icloud", "server"])("finds tasks added and edited by a %s pull after startup", async (provider) => {
     const {db: database, controller} = makeHarness()
     db = database

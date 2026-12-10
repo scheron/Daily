@@ -11,19 +11,28 @@ export function highlightRenderedPhrase(root: HTMLElement, phrase: string) {
   const pattern = new RegExp(phrase.replace(REGEXP_METACHARACTER_REGEX, "\\$&").replaceAll(" ", "\\s+"), "gu")
   const parts: {node: Text; start: number}[] = []
   let text = ""
+  let cell: Element | null = null
   for (let current = walker.nextNode(); current; current = walker.nextNode()) {
     if (current instanceof Element) {
-      if (current.matches(skipped)) {
-        highlightSpan(text, parts, pattern)
-        parts.length = 0
-        text = ""
-      } else if (current.matches(".markdown-line, th, td, br")) text += " "
+      if (current.matches(skipped) || current.matches("table")) flushSpan()
+      else if (current.matches(".markdown-line, br")) text += " "
     } else if (current instanceof Text) {
+      const nextCell = current.parentElement?.closest("th, td") ?? null
+      if (nextCell !== cell) {
+        flushSpan()
+        cell = nextCell
+      }
       if (!current.parentElement?.closest(".markdown-search-highlight")) parts.push({node: current, start: text.length})
       text += current.data
     }
   }
-  highlightSpan(text, parts, pattern)
+  flushSpan()
+
+  function flushSpan() {
+    highlightSpan(text, parts, pattern)
+    parts.length = 0
+    text = ""
+  }
 }
 
 function highlightSpan(text: string, parts: readonly {node: Text; start: number}[], pattern: RegExp) {

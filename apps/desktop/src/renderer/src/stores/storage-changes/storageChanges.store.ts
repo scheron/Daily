@@ -12,6 +12,8 @@ import {useTaskCommentsStore} from "../task-comments"
 import {useTaskRelationsStore} from "../task-relations"
 import {useTasksStore} from "../tasks"
 
+import type {Changeset} from "@daily/core"
+
 /**
  * Applies every `storage:changed` broadcast to the in-memory collections — this window's own
  * writes echoed back, another window's write, and a sync pull all arrive the same way. Created at
@@ -27,7 +29,7 @@ export const useStorageChangesStore = defineStore("storageChanges", () => {
   const taskCommentsStore = useTaskCommentsStore()
   const subtasksStore = useSubtasksStore()
 
-  const onStorageDataChanged = createEventHook()
+  const onStorageDataChanged = createEventHook<Changeset>()
 
   window.BridgeIPC["storage:on-changed"](async (changeset) => {
     const tagsBefore = toRaw(tags.value)
@@ -36,7 +38,7 @@ export const useStorageChangesStore = defineStore("storageChanges", () => {
     taskCommentsStore.applyBroadcast(changeset)
     subtasksStore.applyBroadcast(changeset)
 
-    onStorageDataChanged.trigger()
+    onStorageDataChanged.trigger(changeset)
   })
 
   return {

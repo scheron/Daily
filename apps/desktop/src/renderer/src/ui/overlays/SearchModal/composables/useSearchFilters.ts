@@ -83,11 +83,19 @@ export function useSearchFilters() {
   }
 
   watch(
-    scopedTags,
-    (available) => {
-      const current = selection.value.tagNames
-      const tagNames = current.filter((name) => available.some((tag) => tag.name === name))
-      if (tagNames.length !== current.length) selection.value = {...selection.value, tagNames}
+    [projects, milestones, scopedTags],
+    ([availableProjects, availableMilestones, availableTags]) => {
+      const current = selection.value
+      const projectIds = current.projectIds.filter((id) => availableProjects.some((project) => project.id === id))
+      const milestoneIds = current.milestoneIds.filter((id) => availableMilestones.some((milestone) => milestone.id === id))
+      const tagNames = current.tagNames.filter((name) => availableTags.some((tag) => tag.name === name))
+      if (
+        projectIds.length !== current.projectIds.length ||
+        milestoneIds.length !== current.milestoneIds.length ||
+        tagNames.length !== current.tagNames.length
+      ) {
+        selection.value = {...current, projectIds, milestoneIds, tagNames}
+      }
     },
     {flush: "sync"},
   )
