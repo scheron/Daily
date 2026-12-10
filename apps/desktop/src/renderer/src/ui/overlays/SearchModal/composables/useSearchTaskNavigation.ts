@@ -1,3 +1,4 @@
+import {Storage} from "@/api"
 import {toasts} from "@/composables/useToasts"
 import {useBranchesStore} from "@/stores/branches"
 import {useFilterStore} from "@/stores/filter"
@@ -20,8 +21,14 @@ export function useSearchTaskNavigation() {
 
   const {open: confirmLeaveIfDirty} = useConfirmUnsavedModal()
 
-  async function prepareNavigation({task, branch}: TaskSearchResult): Promise<"board" | "editor" | null> {
-    if (branch?.deletedAt) {
+  async function prepareNavigation(result: TaskSearchResult): Promise<"board" | "editor" | null> {
+    const task = await Storage.getTask(result.task.id)
+    if (!task || task.deletedAt) {
+      toasts.error("Task is no longer available")
+      return null
+    }
+
+    if (result.branch?.id === task.branchId && result.branch.deletedAt) {
       toasts.error("Task belongs to a deleted project")
       return null
     }

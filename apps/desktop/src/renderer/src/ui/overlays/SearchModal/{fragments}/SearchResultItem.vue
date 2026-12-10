@@ -29,11 +29,7 @@ const plannedDate = computed(() => {
   return date ? toDateLabel(date, {short: true}) : "No date"
 })
 const content = computed(() => props.result.task.content)
-const previewOptions = computed(() => {
-  const matches = props.result.matches
-  const phrase = !matches?.length && props.query ? normalize(props.query) : ""
-  return {isCompact: false, matches, exactPhrase: phrase && normalize(content.value).includes(phrase) ? phrase : null}
-})
+const previewOptions = computed(() => ({isCompact: false, matches: props.result.matches, phrase: normalize(props.query ?? "")}))
 
 const preview = useMarkdownPreview(containerRef, content, previewOptions)
 
@@ -44,8 +40,8 @@ function onClick(event: MouseEvent) {
 }
 
 watch(preview, (element) => {
-  const {exactPhrase} = previewOptions.value
-  if (element && exactPhrase) highlightRenderedPhrase(element, exactPhrase)
+  const {phrase} = previewOptions.value
+  if (element && phrase) highlightRenderedPhrase(element, phrase)
 })
 </script>
 

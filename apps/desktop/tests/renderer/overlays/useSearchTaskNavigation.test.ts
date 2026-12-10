@@ -20,7 +20,8 @@ vi.mock("@/ui/overlays/ConfirmUnsavedModal", () => ({
 }))
 
 it("confirms an unscheduled result before switching projects and opening it", async () => {
-  mockBridgeIPC()
+  const task = makeTask({branchId: "other", scheduled: null})
+  mockBridgeIPC({"tasks:get-one": vi.fn().mockResolvedValue(task)})
   const pinia = createPinia()
   setActivePinia(pinia)
 
@@ -28,7 +29,6 @@ it("confirms an unscheduled result before switching projects and opening it", as
     const switchProject = vi.spyOn(useBranchesStore(), "setActiveBranch").mockResolvedValue(true)
     const openTask = vi.spyOn(useTaskEditorStore(), "open").mockResolvedValue()
     const {prepareNavigation} = useSearchTaskNavigation()
-    const task = makeTask({branchId: "other", scheduled: null})
     const result = {task, branch: null, score: 0}
 
     confirm.mockResolvedValueOnce(false).mockResolvedValueOnce(true)
@@ -46,17 +46,21 @@ it("confirms an unscheduled result before switching projects and opening it", as
 })
 
 it("keeps the project set when the result's project is in it", async () => {
-  mockBridgeIPC()
+  const task = makeTask({branchId: "a", scheduled: null})
+  mockBridgeIPC({"tasks:get-one": vi.fn().mockResolvedValue(task)})
   const pinia = createPinia()
   setActivePinia(pinia)
 
   try {
-    useSettingsStore().settings = {branch: {activeId: "b", isAllProjects: false, selectedIds: ["a", "b"]}} as SettingsView
+    const settingsStore = useSettingsStore()
+    await settingsStore.revalidate()
+    settingsStore.settings = {branch: {activeId: "b", isAllProjects: false, selectedIds: ["a", "b"]}} as SettingsView
     const switchProject = vi.spyOn(useBranchesStore(), "setActiveBranch").mockResolvedValue(true)
     vi.spyOn(useTaskEditorStore(), "open").mockResolvedValue()
     const {prepareNavigation} = useSearchTaskNavigation()
 
-    await prepareNavigation({task: makeTask({branchId: "a", scheduled: null}), branch: null, score: 0})
+    confirm.mockResolvedValueOnce(true)
+    await prepareNavigation({task, branch: null, score: 0})
     expect(switchProject).not.toHaveBeenCalled()
   } finally {
     disposePinia(pinia)
@@ -64,7 +68,8 @@ it("keeps the project set when the result's project is in it", async () => {
 })
 
 it("makes the result's project active without collapsing the Day set when the board is on the Milestone frame", async () => {
-  mockBridgeIPC()
+  const task = makeTask({branchId: "a", scheduled: null})
+  mockBridgeIPC({"tasks:get-one": vi.fn().mockResolvedValue(task)})
   const pinia = createPinia()
   setActivePinia(pinia)
 
@@ -78,7 +83,7 @@ it("makes the result's project active without collapsing the Day set when the bo
     const {prepareNavigation} = useSearchTaskNavigation()
 
     confirm.mockResolvedValueOnce(true)
-    await prepareNavigation({task: makeTask({branchId: "a", scheduled: null}), branch: null, score: 0})
+    await prepareNavigation({task, branch: null, score: 0})
 
     expect(switchProject).not.toHaveBeenCalled()
     expect(settingsStore.settings?.branch).toEqual({activeId: "a", isAllProjects: false, selectedIds: ["b", "a"]})
@@ -88,7 +93,8 @@ it("makes the result's project active without collapsing the Day set when the bo
 })
 
 it("reveals a dated result on the Day frame without an excluding board tag", async () => {
-  mockBridgeIPC()
+  const task = makeTask()
+  mockBridgeIPC({"tasks:get-one": vi.fn().mockResolvedValue(task)})
   const pinia = createPinia()
   setActivePinia(pinia)
 
@@ -102,13 +108,44 @@ it("reveals a dated result on the Day frame without an excluding board tag", asy
     uiStore.setCalendarDockTab("milestones")
     filterStore.setActiveTags("different-tag")
 
-    const task = makeTask()
     await expect(useSearchTaskNavigation().prepareNavigation({task, branch: null, score: 0})).resolves.toBe("board")
 
     expect(uiStore.frame).toBe("day")
     expect(uiStore.calendarDockTab).toBe("days")
     expect(tasksStore.activeDay).toBe(task.scheduled?.date)
     expect(filterStore.activeTagIds.size).toBe(0)
+  } finally {
+    disposePinia(pinia)
+  }
+})
+
+it("opens the current planned day when the search result has an old date", async () => {
+  const stale = makeTask({scheduled: {date: "2026-12-16", time: "", timezone: "UTC"}})
+  const current = {...stale, scheduled: {...stale.scheduled!, date: "2026-12-17"}}
+  mockBridgeIPC({"tasks:get-one": vi.fn().mockResolvedValue(current)})
+  const pinia = createPinia()
+  setActivePinia(pinia)
+
+  try {
+    await useSettingsStore().revalidate()
+    await expect(useSearchTaskNavigation().prepareNavigation({task: stale, branch: null, score: 0})).resolves.toBe("board")
+    expect(useTasksStore().activeDay).toBe("2026-12-17")
+  } finally {
+    disposePinia(pinia)
+  }
+})
+
+it("does not navigate when a result's task has since been deleted", async () => {
+  const task = makeTask()
+  mockBridgeIPC({"tasks:get-one": vi.fn().mockResolvedValue({...task, deletedAt: "2026-12-17T00:00:00Z"})})
+  const pinia = createPinia()
+  setActivePinia(pinia)
+
+  try {
+    await useSettingsStore().revalidate()
+    useUiStore().setFrame("milestone")
+    await expect(useSearchTaskNavigation().prepareNavigation({task, branch: null, score: 0})).resolves.toBeNull()
+    expect(useUiStore().frame).toBe("milestone")
   } finally {
     disposePinia(pinia)
   }

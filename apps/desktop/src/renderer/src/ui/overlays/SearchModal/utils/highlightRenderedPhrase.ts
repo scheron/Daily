@@ -11,13 +11,29 @@ export function highlightRenderedPhrase(root: HTMLElement, phrase: string) {
     if (current instanceof Element) {
       if (current.matches(".markdown-line, th, td, br, .markdown-code-block, .markdown-raw-code-block")) text += " "
     } else if (current instanceof Text && !current.parentElement?.closest("button, .markdown-code-block, .markdown-raw-code-block")) {
-      parts.push({node: current, start: text.length})
+      if (!current.parentElement?.closest(".markdown-search-highlight")) parts.push({node: current, start: text.length})
       text += current.data
     }
   }
 
-  const pattern = new RegExp(phrase.replace(REGEXP_METACHARACTER_REGEX, "\\$&").replaceAll(" ", "\\s+"), "giu")
-  const hits = Array.from(text.matchAll(pattern), (match) => [match.index, match.index + match[0].length])
+  const pattern = new RegExp(phrase.replace(REGEXP_METACHARACTER_REGEX, "\\$&").replaceAll(" ", "\\s+"), "gu")
+  const lowercaseText = text.toLowerCase()
+  const offsets: MarkdownOffsetRange[] = []
+  // A lowercase character can span more UTF-16 units than the original (İ → i + combining dot).
+  if (lowercaseText.length !== text.length) {
+    let start = 0
+    for (const char of text) {
+      const end = start + char.length
+      const range: MarkdownOffsetRange = [start, end]
+      for (let index = 0; index < char.toLowerCase().length; index++) offsets.push(range)
+      start = end
+    }
+  }
+  const hits = Array.from(lowercaseText.matchAll(pattern), (match) => {
+    const start = match.index
+    const end = start + match[0].length
+    return [offsets[start]?.[0] ?? start, offsets[end - 1]?.[1] ?? end]
+  })
 
   let firstHit = 0
   for (const {node, start} of parts) {

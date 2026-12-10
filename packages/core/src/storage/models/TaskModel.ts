@@ -133,6 +133,10 @@ export class TaskModel {
     return (this.db.prepare(sql).all(...values) as {id: Task["id"]}[]).map(({id}) => id)
   }
 
+  getSearchResultRows(ids: Task["id"][]): Parameters<typeof rowToTask>[0][] {
+    return this.db.prepare(`${TASK_SELECT} WHERE t.id IN (SELECT value FROM json_each(?)) ORDER BY t.id`).all(JSON.stringify(ids))
+  }
+
   getTask(id: Task["id"]): Task | null {
     const sql = `${TASK_SELECT} WHERE t.id = ?`
     const row = this.db.prepare(sql).get(id) as any

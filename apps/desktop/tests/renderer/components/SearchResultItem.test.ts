@@ -36,6 +36,28 @@ describe("SearchResultItem", () => {
     }
   })
 
+  it.each([
+    {content: "**Travel** docs and travel docs", query: "travel docs", plainMatch: true, marks: ["Travel", " docs", "travel docs"]},
+    {content: "~~Travel~~ docs", query: "travel docs", plainMatch: false, marks: ["Travel", " docs"]},
+    {content: "İ • **İstanbul** hotel", query: "İstanbul hotel", plainMatch: false, marks: ["İstanbul", " hotel"]},
+  ])("highlights every visible occurrence in $content", async ({content, query, plainMatch, marks}) => {
+    const {default: SearchResultItem} = await import("../../../src/renderer/src/ui/overlays/SearchModal/{fragments}/SearchResultItem.vue")
+    const start = content.lastIndexOf(query)
+    const matches: SearchMatch[] = plainMatch ? [{indices: [[start, start + query.length - 1]], value: query, key: "content"}] : []
+    const wrapper = mount(SearchResultItem, {
+      props: {query, result: makeSearchResult({task: makeTask({content}), matches})},
+      global: {directives: {tooltip: {}}},
+    })
+
+    try {
+      await nextTick()
+      expect(wrapper.findAll(".markdown-search-highlight").map((mark) => mark.element.textContent)).toEqual(marks)
+      expect(wrapper.find(".markdown-search-highlight .markdown-search-highlight").exists()).toBe(false)
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
   it("wraps Tab from the last open-task button when its result has a tag", async () => {
     const {default: SearchResultItem} = await import("../../../src/renderer/src/ui/overlays/SearchModal/{fragments}/SearchResultItem.vue")
     const tag = {id: "work", name: "work", branchId: "main", color: "red", createdAt: "", updatedAt: "", deletedAt: null}

@@ -129,6 +129,56 @@ describe("StorageController — filtered task pages", () => {
     expect(secondPage.total).toBe(2)
   })
 
+  it.each(["", "reticulate"])("restarts paging when a task moves without changing result order for query %j", async (query) => {
+    const {db: database, taskModel, controller} = makeHarness()
+    db = database
+    const first = taskModel.createTask(makeTaskInput({content: "reticulate", scheduled: {date: "2026-12-16"}}))
+    const later = taskModel.createTask(makeTaskInput({content: "Later reticulate", scheduled: {date: "2026-12-18"}}))
+    await controller.searchService.initializeIndex()
+
+    const request = {query, projectIds: ["main"], limit: 1}
+    const initial = await controller.searchTaskPage(request)
+    expect(initial.items[0].task).toMatchObject({id: first.id, scheduled: {date: "2026-12-16"}})
+
+    db.prepare("UPDATE tasks SET scheduled_date = ? WHERE id = ?").run("2026-12-17", first.id)
+    const next = await controller.searchTaskPage({...request, offset: 1, revision: initial.revision})
+    expect(next.items[0].task).toMatchObject({id: first.id, scheduled: {date: "2026-12-17"}})
+    const rest = await controller.searchTaskPage({...request, offset: 1, revision: next.revision})
+    expect(rest.items[0].task.id).toBe(later.id)
+  })
+
+  it("restarts paging when a result's tag is removed without editing its task", async () => {
+    const {db: database, taskModel, tagModel, controller} = makeHarness()
+    db = database
+    const tag = tagModel.createTag({branchId: "main", name: "Travel", color: "red"})
+    const first = taskModel.createTask(makeTaskInput({orderIndex: 1, tags: [tag.id]}))
+    taskModel.createTask(makeTaskInput({orderIndex: 2}))
+
+    const request = {query: "", projectIds: ["main"], limit: 1}
+    const initial = await controller.searchTaskPage(request)
+    expect(initial.items[0].task).toMatchObject({id: first.id, tags: [{id: tag.id}]})
+
+    tagModel.deleteTag(tag.id)
+    const next = await controller.searchTaskPage({...request, offset: 1, revision: initial.revision})
+    expect(next.items[0].task).toMatchObject({id: first.id, tags: []})
+  })
+
+  it("restarts paging when a result's project is renamed", async () => {
+    const {db: database, taskModel, branchModel, controller} = makeHarness()
+    db = database
+    const project = branchModel.createBranch({name: "Before"})
+    taskModel.createTask(makeTaskInput({branchId: project.id, orderIndex: 1}))
+    taskModel.createTask(makeTaskInput({branchId: project.id, orderIndex: 2}))
+
+    const request = {query: "", projectIds: [project.id], limit: 1}
+    const initial = await controller.searchTaskPage(request)
+    expect(initial.items[0].branch.name).toBe("Before")
+
+    branchModel.updateBranch(project.id, {name: "After"})
+    const next = await controller.searchTaskPage({...request, offset: 1, revision: initial.revision})
+    expect(next.items[0]).toMatchObject({task: {id: initial.items[0].task.id}, branch: {name: "After"}})
+  })
+
   it("combines groups, pages a filter-only range and counts both endpoints", async () => {
     const {db: database, taskModel, branchModel, controller} = makeHarness()
     db = database
