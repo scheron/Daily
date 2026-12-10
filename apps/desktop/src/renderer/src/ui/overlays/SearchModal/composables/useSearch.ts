@@ -8,6 +8,7 @@ import type {SearchFilters} from "../types"
 
 export function useSearch(filters: MaybeRefOrGetter<SearchFilters | null>) {
   let currentRequest: AbortController | null = null
+  let revision: string | null = null
 
   const query = ref("")
   const items = shallowRef<TaskSearchResult[]>([])
@@ -25,10 +26,11 @@ export function useSearch(filters: MaybeRefOrGetter<SearchFilters | null>) {
     isSearching.value = true
     isError.value = false
     try {
-      const page = await Storage.searchTaskPage({...request, offset, limit: 30})
+      const page = await Storage.searchTaskPage({...request, offset, limit: 30, ...(revision !== null && {revision})})
       if (signal.aborted) return
-      items.value = offset ? [...items.value, ...page.items] : page.items
+      items.value = offset && page.revision === revision ? [...items.value, ...page.items] : page.items
       total.value = page.total
+      revision = page.revision
     } catch (error) {
       if (signal.aborted) return
       console.error("Search failed:", error)
@@ -52,6 +54,7 @@ export function useSearch(filters: MaybeRefOrGetter<SearchFilters | null>) {
       isError.value = false
       isSearching.value = Boolean(request)
       currentRequest = null
+      revision = null
       if (!request) return
 
       const controller = new AbortController()

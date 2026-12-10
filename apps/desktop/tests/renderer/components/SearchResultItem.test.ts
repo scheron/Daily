@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
-import {nextTick} from "vue"
+import {defineComponent, h, nextTick, useTemplateRef} from "vue"
 import {describe, expect, it} from "vitest"
 
+import {watchFocusTrap} from "@/composables/watchFocusTrap"
 import {mount} from "@vue/test-utils"
 import {makeTask} from "../../helpers/taskFixtures"
 
@@ -18,6 +19,48 @@ function makeSearchResult(overrides: Partial<TaskSearchResult> = {}): TaskSearch
 }
 
 describe("SearchResultItem", () => {
+  it("highlights a phrase across Markdown formatting without changing the rendered text", async () => {
+    const {default: SearchResultItem} = await import("../../../src/renderer/src/ui/overlays/SearchModal/{fragments}/SearchResultItem.vue")
+    const wrapper = mount(SearchResultItem, {
+      props: {query: "travel docs", result: makeSearchResult({task: makeTask({content: "**Travel** docs and ~~travel~~ docs"})})},
+      global: {directives: {tooltip: {}}},
+    })
+
+    try {
+      await nextTick()
+      expect(wrapper.get("strong .markdown-search-highlight").text()).toBe("Travel")
+      expect(wrapper.findAll(".markdown-search-highlight").map((mark) => mark.text())).toEqual(["Travel", "docs", "travel", "docs"])
+      expect(wrapper.get(".markdown-preview-content").text()).toBe("Travel docs and travel docs")
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it("wraps Tab from the last open-task button when its result has a tag", async () => {
+    const {default: SearchResultItem} = await import("../../../src/renderer/src/ui/overlays/SearchModal/{fragments}/SearchResultItem.vue")
+    const tag = {id: "work", name: "work", branchId: "main", color: "red", createdAt: "", updatedAt: "", deletedAt: null}
+    const result = makeSearchResult({task: makeTask({tags: [tag]})})
+    const wrapper = mount(
+      defineComponent({
+        setup() {
+          watchFocusTrap(useTemplateRef("root"), true)
+          return () => h("div", {ref: "root"}, [h("input"), h(SearchResultItem, {result})])
+        },
+      }),
+      {attachTo: document.body, global: {directives: {tooltip: {}}}},
+    )
+
+    try {
+      await nextTick()
+      const open = wrapper.get<HTMLButtonElement>('button[aria-label="Open task"]')
+      open.element.focus()
+      await open.trigger("keydown", {key: "Tab"})
+      expect(document.activeElement).toBe(wrapper.get("input").element)
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
   it("leaves_TC-2_the_head_untouched_while_five_more_previews_mount", async () => {
     const {default: SearchResultItem} = await import("../../../src/renderer/src/ui/overlays/SearchModal/{fragments}/SearchResultItem.vue")
 

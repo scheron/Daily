@@ -36,6 +36,7 @@ const milestonesStore = useMilestonesStore()
 
 const expanded = ref<FilterGroup | null>(null)
 const popupTargetRef = useTemplateRef("popupTarget")
+const datePickerRef = useTemplateRef("datePicker")
 
 const {selection, filters, projects, milestones, tags, days, plannedDate, toggleProject, toggleMilestone, toggleTag, toggleStatus, resetFilters} =
   useSearchFilters()
@@ -75,6 +76,10 @@ function toggleGroup(group: FilterGroup) {
   expanded.value = expanded.value === group ? null : group
 }
 
+function onBackdropClick() {
+  if (!datePickerRef.value?.dismissDraft()) emit("close")
+}
+
 function summarize(labels: string[], fallback: string) {
   if (labels.length > 1) return `${labels.length} selected`
   return labels[0] ?? fallback
@@ -101,7 +106,7 @@ async function navigateToTask(result: TaskSearchResult) {
     aria-label="Search tasks"
     container-class="h-[min(730px,calc(100dvh-3rem))] w-[min(1240px,calc(100vw-2rem))] rounded-xl shadow-xl"
     content-class="min-h-0 overflow-visible p-0 md:p-0"
-    @close="emit('close')"
+    @close="onBackdropClick"
   >
     <div
       class="grid h-full min-h-0 grid-rows-[minmax(0,2fr)_minmax(0,3fr)] overflow-hidden rounded-xl min-[721px]:grid-cols-[min(360px,48%)_minmax(0,1fr)] min-[721px]:grid-rows-1"
@@ -116,7 +121,7 @@ async function navigateToTask(result: TaskSearchResult) {
         </div>
         <div class="min-h-0 overflow-y-auto px-4 pb-3">
           <FilterDisclosure label="Planned date" icon="calendar" :summary="dateSummary" :expanded="expanded === 'date'" @toggle="toggleGroup('date')">
-            <PlannedDatePicker v-if="popupTargetRef" v-model="plannedDate" :days="days" :popup-target="popupTargetRef!" />
+            <PlannedDatePicker v-if="popupTargetRef" ref="datePicker" v-model="plannedDate" :days="days" :popup-target="popupTargetRef!" />
           </FilterDisclosure>
 
           <FilterDisclosure
@@ -218,6 +223,7 @@ async function navigateToTask(result: TaskSearchResult) {
                 v-for="result in items"
                 :key="result.task.id"
                 :result
+                :query
                 :milestone-name="result.task.milestoneId ? (milestonesStore.milestonesMap.get(result.task.milestoneId)?.name ?? null) : null"
                 @open="navigateToTask(result)"
               />

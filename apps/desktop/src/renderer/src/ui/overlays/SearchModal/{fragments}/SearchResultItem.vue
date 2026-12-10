@@ -1,21 +1,21 @@
 <script setup lang="ts">
-import {computed, useTemplateRef} from "vue"
+import {computed, useTemplateRef, watch} from "vue"
 
 import {sortTags} from "@daily/protocol"
-import {toDateLabel} from "@daily/std"
+import {normalize, toDateLabel} from "@daily/std"
 
 import {useMarkdownPreview} from "@/composables/useMarkdownPreview"
 import {TASK_COLUMNS} from "@/constants/ui"
 import BaseButton from "@/ui/base/BaseButton"
 import BaseIcon from "@/ui/base/BaseIcon.vue"
-import BaseTag from "@/ui/base/BaseTag"
 import ProjectIcon from "@/ui/common/(icons)/ProjectIcon.vue"
 import {getProjectName} from "@/utils/projects/getProjectName"
 import {cn} from "@/utils/ui/tailwindcss"
+import {highlightRenderedPhrase} from "../utils/highlightRenderedPhrase"
 
 import type {TaskSearchResult} from "@daily/protocol"
 
-const props = defineProps<{result: TaskSearchResult; milestoneName?: string | null}>()
+const props = defineProps<{result: TaskSearchResult; query?: string; milestoneName?: string | null}>()
 const emit = defineEmits<{open: []}>()
 
 const containerRef = useTemplateRef("container")
@@ -29,15 +29,24 @@ const plannedDate = computed(() => {
   return date ? toDateLabel(date, {short: true}) : "No date"
 })
 const content = computed(() => props.result.task.content)
-const previewOptions = computed(() => ({isCompact: false, matches: props.result.matches}))
+const previewOptions = computed(() => {
+  const matches = props.result.matches
+  const phrase = !matches?.length && props.query ? normalize(props.query) : ""
+  return {isCompact: false, matches, exactPhrase: phrase && normalize(content.value).includes(phrase) ? phrase : null}
+})
 
-useMarkdownPreview(containerRef, content, previewOptions)
+const preview = useMarkdownPreview(containerRef, content, previewOptions)
 
 function onClick(event: MouseEvent) {
   if (event.target instanceof Element && event.target.closest("a, button, input")) return
   if (!window.getSelection()?.isCollapsed) return
   emit("open")
 }
+
+watch(preview, (element) => {
+  const {exactPhrase} = previewOptions.value
+  if (element && exactPhrase) highlightRenderedPhrase(element, exactPhrase)
+})
 </script>
 
 <template>
@@ -68,7 +77,15 @@ function onClick(event: MouseEvent) {
     <div ref="container" class="search-preview text-base-content mt-1 min-w-0 overflow-x-auto text-sm [overflow-wrap:anywhere]" />
 
     <div v-if="sortedTags.length" class="mt-2 flex flex-wrap gap-1">
-      <BaseTag v-for="tag in sortedTags" :key="tag.id" tabindex="-1" class="pointer-events-none" :tag size="sm" />
+      <span
+        v-for="tag in sortedTags"
+        :key="tag.id"
+        class="pointer-events-none inline-flex h-6 shrink-0 items-center gap-0.5 whitespace-nowrap rounded-full border border-transparent px-2 font-medium"
+        :style="{color: tag.color}"
+      >
+        <span class="text-sm leading-none">#</span>
+        <span class="truncate text-xs">{{ tag.name }}</span>
+      </span>
     </div>
   </article>
 </template>

@@ -30,7 +30,7 @@ export class TaskSearchIndex {
   /**
    * Update an existing task in the index
    */
-  updateTask(task: Task) {
+  updateTask(task: Pick<Task, "id" | "content" | "updatedAt" | "scheduled">) {
     const searchTask = this._taskToSearchTask(task)
     this.engine.updateTask(searchTask)
   }
@@ -56,7 +56,7 @@ export class TaskSearchIndex {
     return this.engine.getIndexSize()
   }
 
-  private _taskToSearchTask(task: Task): SearchTask {
+  private _taskToSearchTask(task: Pick<Task, "id" | "content" | "updatedAt" | "scheduled">): SearchTask {
     return {
       id: task.id,
       content: task.content,

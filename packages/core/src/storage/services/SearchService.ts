@@ -1,6 +1,8 @@
+import {createHash} from "node:crypto"
+
 import {TaskSearchIndex} from "../search/TaskSearchIndex"
 
-import type {Task, TaskSearchPage, TaskSearchRequest, TaskSearchResult} from "@daily/protocol"
+import type {SnapshotTask, Task, TaskSearchPage, TaskSearchRequest, TaskSearchResult} from "@daily/protocol"
 import type {SearchOptions} from "../../types/search"
 import type {BranchModel} from "../models/BranchModel"
 import type {TaskModel} from "../models/TaskModel"
@@ -35,21 +37,38 @@ export class SearchService {
       !statuses?.length &&
       (!plannedDate || plannedDate.kind === "any")
     ) {
-      return {items: [], total: 0}
+      return {items: [], total: 0, revision: ""}
     }
 
     const eligibleIds = this._taskModel.getSearchCandidateIds(request)
-    const offset = Number.isSafeInteger(request.offset) ? Math.max(0, request.offset ?? 0) : 0
+    const matches = query
+      ? this._searchIndex
+          .search(query, {eligibleIds: new Set(eligibleIds), limit: eligibleIds.length})
+          .map(({task, score, matches}) => ({id: task.id, score, matches}))
+      : eligibleIds.map((id) => ({id, score: 0}))
+    const revision = createHash("sha256")
+      .update(JSON.stringify(matches.map(({id}) => id)))
+      .digest("base64url")
+    const isCurrent = request.revision === undefined || request.revision === revision
+    const offset = isCurrent && Number.isSafeInteger(request.offset) ? Math.max(0, request.offset ?? 0) : 0
     const limit = Number.isSafeInteger(request.limit) ? Math.max(0, Math.min(request.limit ?? 100, 100)) : 100
 
-    if (!query) {
-      const page = eligibleIds.slice(offset, offset + limit).map((id) => ({id, score: 0}))
-      return {items: this._hydrate(page), total: eligibleIds.length}
-    }
+    return {items: this._hydrate(matches.slice(offset, offset + limit)), total: matches.length, revision}
+  }
 
-    const ranked = this._searchIndex.search(query, {eligibleIds: new Set(eligibleIds), limit: eligibleIds.length})
-    const page = ranked.slice(offset, offset + limit).map(({task, score, matches}) => ({id: task.id, score, matches}))
-    return {items: this._hydrate(page), total: ranked.length}
+  applySyncedTasks(upserted: SnapshotTask[], removed: Task["id"][] = []) {
+    for (const {id, content, updated_at, scheduled_date, scheduled_time, scheduled_timezone, deleted_at} of upserted) {
+      if (deleted_at) this.removeTaskFromIndex(id)
+      else {
+        this._searchIndex.updateTask({
+          id,
+          content,
+          updatedAt: updated_at,
+          scheduled: scheduled_date ? {date: scheduled_date, time: scheduled_time ?? "", timezone: scheduled_timezone ?? ""} : null,
+        })
+      }
+    }
+    for (const id of removed) this.removeTaskFromIndex(id)
   }
 
   async updateTaskInIndex(task: Task): Promise<void> {

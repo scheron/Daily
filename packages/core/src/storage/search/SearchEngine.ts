@@ -8,13 +8,13 @@ import type {SearchOptions, SearchResult, SearchTask} from "../../types/search"
  */
 export class SearchEngine {
   private _isInitialized = false
-  private _collection: SearchTask[] = []
+  private _collection = new Map<string, SearchTask>()
 
   /**
    * Build the search index from an array of tasks
    */
   buildIndex(tasks: SearchTask[]) {
-    this._collection = tasks
+    this._collection = new Map(tasks.map((task) => [task.id, task]))
     this._isInitialized = true
   }
 
@@ -22,7 +22,7 @@ export class SearchEngine {
   updateTask(task: SearchTask) {
     if (!this._isInitialized) return
     this.removeTask(task.id)
-    this._collection.push(task)
+    this._collection.set(task.id, task)
   }
 
   /**
@@ -31,7 +31,7 @@ export class SearchEngine {
   removeTask(taskId: string) {
     if (!this._isInitialized) return
 
-    this._collection = this._collection.filter((task) => task.id !== taskId)
+    this._collection.delete(taskId)
   }
 
   /**
@@ -49,7 +49,7 @@ export class SearchEngine {
     const matchedTasks: SearchResult[] = []
     const maxDistance = Math.floor(normalizedQuery.length / 4)
 
-    for (const task of this._collection) {
+    for (const task of this._collection.values()) {
       if (options?.eligibleIds && !options.eligibleIds.has(task.id)) continue
       options?.consumeWork?.(task.content.length)
       const lowerContent = task.content.toLowerCase()
@@ -112,7 +112,7 @@ export class SearchEngine {
   }
 
   getIndexSize(): number {
-    return this._collection.length
+    return this._collection.size
   }
 
   private _findFuzzySubstring(content: string, query: string, maxDistance: number): {index: number; distance: number} | null {

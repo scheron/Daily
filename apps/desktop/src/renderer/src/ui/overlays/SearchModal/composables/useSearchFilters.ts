@@ -1,4 +1,4 @@
-import {computed, shallowRef} from "vue"
+import {computed, shallowRef, watch} from "vue"
 
 import {groupTasksByDay, sortMilestones, sortTags} from "@daily/protocol"
 import {removeDuplicates} from "@daily/std"
@@ -28,7 +28,8 @@ export function useSearchFilters() {
   const selection = shallowRef<SearchSelection>({projectIds: [], milestoneIds: [], tagNames: [], statuses: [], plannedDate: {kind: "any"}})
 
   const projects = computed(() => branchesStore.orderedBranches.filter((branch) => !branch.deletedAt))
-  const projectScope = computed(() => new Set(selection.value.projectIds))
+  const projectIds = computed(() => selection.value.projectIds)
+  const projectScope = computed(() => new Set(projectIds.value))
   const milestones = computed(() =>
     sortMilestones([...milestonesStore.milestonesMap.values()].filter((milestone) => !milestone.deletedAt && inScope(milestone.branchId))),
   )
@@ -80,6 +81,16 @@ export function useSearchFilters() {
   function resetFilters() {
     selection.value = {projectIds: [], milestoneIds: [], tagNames: [], statuses: [], plannedDate: {kind: "any"}}
   }
+
+  watch(
+    scopedTags,
+    (available) => {
+      const current = selection.value.tagNames
+      const tagNames = current.filter((name) => available.some((tag) => tag.name === name))
+      if (tagNames.length !== current.length) selection.value = {...selection.value, tagNames}
+    },
+    {flush: "sync"},
+  )
 
   return {selection, filters, projects, milestones, tags, days, plannedDate, toggleProject, toggleMilestone, toggleTag, toggleStatus, resetFilters}
 }

@@ -10,10 +10,10 @@ import {mockBridgeIPC} from "../../helpers/bridgeIPC"
 
 import type {TaskSearchRequest} from "@daily/protocol"
 
-it("discards a date draft on Escape before the search dialog sees it without changing the applied filter", async () => {
+it.each(["Escape", "backdrop"])("discards a date draft on %s without closing search or changing the applied filter", async (dismissal) => {
   const search = vi.fn(async (request: TaskSearchRequest) => {
     expect(() => structuredClone(request)).not.toThrow()
-    return {items: [], total: 0}
+    return {items: [], total: 0, revision: "undated"}
   })
   mockBridgeIPC({"search:page": search})
   const closeOnEscape = vi.fn()
@@ -37,7 +37,16 @@ it("discards a date draft on Escape before the search dialog sees it without cha
     await day.trigger("click")
     expect(search).toHaveBeenCalledTimes(1)
 
-    await day.trigger("keydown", {key: "Escape"})
+    if (dismissal === "Escape") {
+      await day.trigger("keydown", {key: "Escape"})
+    } else {
+      const backdrop = wrapper.get('[role="dialog"][aria-label="Search tasks"] > div')
+      await backdrop.trigger("pointerdown")
+      await backdrop.trigger("click")
+      expect(wrapper.emitted("close")).toBeUndefined()
+      await backdrop.trigger("click")
+      expect(wrapper.emitted("close")).toHaveLength(1)
+    }
     expect(closeOnEscape).not.toHaveBeenCalled()
     expect(popup.element.isConnected).toBe(false)
     expect(dateGroup.text()).toContain("Undated")

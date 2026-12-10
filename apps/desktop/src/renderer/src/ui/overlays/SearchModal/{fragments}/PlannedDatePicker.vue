@@ -67,6 +67,12 @@ function dismiss() {
   anchor?.focus({preventScroll: true})
 }
 
+function dismissDraft(): boolean {
+  if (!mode.value) return false
+  dismiss()
+  return true
+}
+
 function onKeydown(event: KeyboardEvent) {
   if (event.key !== "Escape" || !mode.value || !props.popupTarget.parentElement?.contains(event.target as Node)) return
   event.preventDefault()
@@ -75,10 +81,18 @@ function onKeydown(event: KeyboardEvent) {
 }
 
 useEventListener(window, "keydown", onKeydown, {capture: true})
+
+defineExpose({dismissDraft})
 </script>
 
 <template>
-  <BasePopup ref="popup" :teleport-to="popupTarget" container-class="max-h-[calc(100dvh-1rem)] max-w-[calc(100vw-1rem)] rounded-xl" @close="cancel">
+  <BasePopup
+    ref="popup"
+    :teleport-to="popupTarget"
+    :outside-click-ignore="['[data-modal-backdrop]']"
+    container-class="max-h-[calc(100dvh-1rem)] max-w-[calc(100vw-1rem)] rounded-xl"
+    @close="cancel"
+  >
     <template #trigger="{show}">
       <div class="flex flex-wrap items-center gap-0.5" role="group" aria-label="Planned date modes">
         <button

@@ -1,6 +1,7 @@
 // @ts-nocheck
 import {afterEach, describe, expect, it, vi} from "vitest"
 
+import {buildSnapshot} from "@core/utils/sync/snapshot/buildSnapshot"
 import {makeControllerHarness as makeHarness, makeTaskInput} from "../../helpers/storageControllerHarness"
 
 vi.mock("../../../src/utils/logger", () => ({
@@ -45,6 +46,61 @@ describe("StorageController — filtered task pages", () => {
 
   afterEach(() => {
     db?.close()
+  })
+
+  it.each(["icloud", "server"])("finds tasks added and edited by a %s pull after startup", async (provider) => {
+    const {db: database, controller} = makeHarness()
+    db = database
+    const {db: remoteDb, taskModel, controller: remote} = makeHarness()
+    try {
+      await controller.init()
+      const task = taskModel.createTask(makeTaskInput({content: "Reticulate"}))
+      const loadSnapshot = async () => buildSnapshot(await remote.localAdapter.loadAllDocs())
+      const methods = {loadSnapshot, saveSnapshot: vi.fn()}
+      const adapter =
+        provider === "server"
+          ? {
+              ...methods,
+              supportsRevisions: true,
+              loadSnapshotWithRevision: async () => ({snapshot: await loadSnapshot(), revision: 1}),
+              saveSnapshotIfUnchanged: vi.fn(async () => 2),
+            }
+          : methods
+      controller.syncEngine.setRemotes([{id: provider, label: provider, adapter}])
+
+      const request = {projectIds: ["main"], query: "reticulate"}
+      await controller.syncEngine.syncOnce("pull")
+      expect((await controller.searchTaskPage({...request, query: ""})).total).toBe(1)
+      expect((await controller.searchTaskPage(request)).items.map(({task}) => task.id)).toEqual([task.id])
+
+      taskModel.updateTask(task.id, {content: "Replacement"})
+      remoteDb.prepare("UPDATE tasks SET updated_at = ? WHERE id = ?").run("2099-01-01T00:00:00.000Z", task.id)
+      await controller.syncEngine.syncOnce("pull")
+      expect((await controller.searchTaskPage(request)).total).toBe(0)
+      expect((await controller.searchTaskPage({...request, query: "replacement"})).total).toBe(1)
+    } finally {
+      controller.stopSync()
+      remoteDb.close()
+    }
+  })
+
+  it.each(["", "reticulate"])("restarts paging when an insertion changes the order for query %j", async (query) => {
+    const {db: database, taskModel, controller} = makeHarness()
+    db = database
+    const first = taskModel.createTask(makeTaskInput({content: "reticulate", orderIndex: 2}))
+    const second = taskModel.createTask(makeTaskInput({content: "Later reticulate", orderIndex: 3}))
+    await controller.searchService.initializeIndex()
+    const request = {query, projectIds: ["main"], limit: 1}
+    const initial = await controller.searchTaskPage(request)
+    expect(initial.items.map(({task}) => task.id)).toEqual([first.id])
+
+    const inserted = taskModel.createTask(makeTaskInput({content: "reticulate reticulate", orderIndex: 1}))
+    await controller.searchService.updateTaskInIndex(inserted)
+    const refreshed = await controller.searchTaskPage({...request, offset: 1, revision: initial.revision})
+    expect(refreshed.items.map(({task}) => task.id)).toEqual([inserted.id])
+    expect(refreshed.total).toBe(3)
+    const rest = await controller.searchTaskPage({...request, offset: 1, limit: 2, revision: refreshed.revision})
+    expect(rest.items.map(({task}) => task.id)).toEqual([first.id, second.id])
   })
 
   it("ranks eligible tasks behind the legacy cap and counts matches outside the page", async () => {

@@ -27,6 +27,7 @@ export class LocalStorageAdapter implements ILocalStorage {
   constructor(
     private _db: SqliteDriver,
     private _fileModel: FileModel,
+    private _onTasksCommitted?: (upserted: SnapshotTask[], removed?: string[]) => void,
   ) {}
 
   async loadAllDocs(): Promise<SnapshotDocs> {
@@ -35,6 +36,7 @@ export class LocalStorageAdapter implements ILocalStorage {
 
   async upsertDocs(docs: SnapshotDocs): Promise<void> {
     this._db.transaction(() => this._upsertDocs(docs))()
+    this._onTasksCommitted?.(docs.tasks)
   }
 
   async mergeAndApply(
@@ -60,6 +62,7 @@ export class LocalStorageAdapter implements ILocalStorage {
       })()
 
       const result = committedDelta(before, after)
+      this._onTasksCommitted?.(result.toUpsert.tasks, result.toRemove.tasks)
       onCommitted(result)
       return {result, removedFiles}
     })
@@ -115,6 +118,7 @@ export class LocalStorageAdapter implements ILocalStorage {
 
   async deleteDocs(ids: MergeResult["toRemove"]): Promise<void> {
     const fileRows = this._db.transaction(() => this._deleteDocs(ids))()
+    this._onTasksCommitted?.([], ids.tasks)
     if (fileRows.length) await this._fileModel.deleteAssets(fileRows)
   }
 

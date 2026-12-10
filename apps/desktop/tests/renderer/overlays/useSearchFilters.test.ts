@@ -1,4 +1,4 @@
-import {watch} from "vue"
+import {effectScope, watch} from "vue"
 import {createPinia, disposePinia, setActivePinia} from "pinia"
 import {expect, it} from "vitest"
 
@@ -10,6 +10,33 @@ import {mockBridgeIPC} from "../../helpers/bridgeIPC"
 import {makeTask} from "../../helpers/taskFixtures"
 
 import type {Milestone, Tag} from "@daily/protocol"
+
+it("keeps a selected name until its last live tag is removed", () => {
+  mockBridgeIPC()
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  const scope = effectScope()
+  try {
+    const store = useTagsStore()
+    const first = makeTag("a-work", "a", "work")
+    const last = makeTag("b-work", "b", "work")
+    store.tags = [first, last]
+    const controls = scope.run(useSearchFilters)!
+    controls.toggleTag("work")
+    controls.toggleStatus("done")
+
+    store.tags = [last]
+    expect(controls.selection.value.tagNames).toEqual(["work"])
+    expect(controls.filters.value?.tagIds).toEqual([last.id])
+
+    store.tags = [{...last, deletedAt: "2026-12-11T00:00:00Z"}]
+    expect(controls.selection.value.tagNames).toEqual([])
+    expect(controls.filters.value).toMatchObject({tagIds: [], statuses: ["done"]})
+  } finally {
+    scope.stop()
+    disposePinia(pinia)
+  }
+})
 
 it("prunes only out-of-scope selections in the same change that narrows the projects", () => {
   mockBridgeIPC()

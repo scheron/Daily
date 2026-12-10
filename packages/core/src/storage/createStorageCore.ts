@@ -58,6 +58,7 @@ export function createStorageCore(db: SqliteDriver, paths: AppPaths, clock?: Sto
   fileModel.initAssets()
 
   const settingsService = new SettingsService(settingsModel)
+  const searchService = new SearchService(taskModel, branchModel)
 
   return {
     settingsService,
@@ -69,8 +70,8 @@ export function createStorageCore(db: SqliteDriver, paths: AppPaths, clock?: Sto
     tagsService: new TagsService(tagModel),
     milestonesService: new MilestonesService(milestoneModel),
     filesService: new FilesService(fileModel, taskModel, subtaskModel, taskCommentModel),
-    searchService: new SearchService(taskModel, branchModel),
-    localAdapter: new LocalStorageAdapter(db, fileModel),
+    searchService,
+    localAdapter: new LocalStorageAdapter(db, fileModel, (upserted, removed) => searchService.applySyncedTasks(upserted, removed)),
     aiSessionModel: new AISessionModel(db),
   }
 }

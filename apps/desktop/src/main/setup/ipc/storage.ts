@@ -49,7 +49,7 @@ export function setupStorageIPC(getStorage: () => IStorageController | null) {
   ipcMain.handle("branches:set-active", (_e, id: Branch["id"]) => getStorage()?.setActiveBranch(id))
 
   ipcMain.handle("search:query", (_e, query: string) => getStorage()?.searchTasks(query))
-  ipcMain.handle("search:page", (_e, request: TaskSearchRequest) => getStorage()?.searchTaskPage(request) ?? {items: [], total: 0})
+  ipcMain.handle("search:page", (_e, request: TaskSearchRequest) => getStorage()?.searchTaskPage(request) ?? {items: [], total: 0, revision: ""})
 
   ipcMain.handle("tags:create", (_e, tag: Omit<Tag, "id" | "createdAt" | "updatedAt">) => getStorage()?.createTag(tag))
   ipcMain.handle("tags:delete", (_e, id: Tag["id"]) => getStorage()?.deleteTag(id))

@@ -18,7 +18,7 @@ const contentClass = computed(() => cn("flex-1 overflow-y-auto md:p-4", props.co
 
 <template>
   <div class="absolute inset-0 flex items-center justify-center" tabindex="-1">
-    <div class="bg-base-300/60 backdrop-blur-xs absolute inset-0" @click="$emit('close')" />
+    <div data-modal-backdrop class="bg-base-300/60 backdrop-blur-xs absolute inset-0" @click="$emit('close')" />
 
     <div :class="containerClass">
       <slot name="header" />

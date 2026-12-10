@@ -13,11 +13,14 @@ export type TaskSearchRequest = {
   plannedDate?: PlannedDateFilter
   limit?: number
   offset?: number
+  /** Revision from the previous page. A mismatch starts at the first page. */
+  revision?: string
 }
 
 export type TaskSearchPage = {
   items: TaskSearchResult[]
   total: number
+  revision: string
 }
 
 /**

@@ -20,7 +20,8 @@ it("offers search filters for every true status and finds Ready to Merge without
   const task = makeTask({status: "ready_to_merge", content: "Ready to ship"})
   mockBridgeIPC({
     async "search:page"({statuses}) {
-      return statuses.includes(task.status) ? {items: [{task, branch: null, score: 0}], total: 1} : {items: [], total: 0}
+      const items = statuses.includes(task.status) ? [{task, branch: null, score: 0}] : []
+      return {items, total: items.length, revision: "filtered"}
     },
   })
   const {default: SearchModal} = await import(`${SRC}/ui/overlays/SearchModal/SearchModal.vue`)

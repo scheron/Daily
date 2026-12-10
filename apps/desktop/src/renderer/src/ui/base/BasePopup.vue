@@ -17,6 +17,7 @@ const props = withDefaults(
     contentClass?: string
     containerClass?: string
     teleportTo?: string | HTMLElement
+    outsideClickIgnore?: string[]
   }>(),
   {
     hoverMode: false,
@@ -56,11 +57,15 @@ const {floatingStyles} = useFloating(triggerRef, popupRef, {
   whileElementsMounted: autoUpdate,
 })
 
-onClickOutside(popupRef, (event) => {
-  if (triggerRef.value && !triggerRef.value.contains(event.target as Node)) {
-    hide()
-  }
-})
+onClickOutside(
+  popupRef,
+  (event) => {
+    if (triggerRef.value && !triggerRef.value.contains(event.target as Node)) {
+      hide()
+    }
+  },
+  {ignore: props.outsideClickIgnore},
+)
 
 const containerClass = computed(() =>
   cn("bg-base-100 border-base-300 z-999 max-h-[300px] min-w-52 overflow-y-auto rounded-2xl border p-1 shadow-lg", props.containerClass),
