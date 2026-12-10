@@ -16,6 +16,7 @@ const props = withDefaults(
     triggerClass?: string
     contentClass?: string
     containerClass?: string
+    teleportTo?: string | HTMLElement
   }>(),
   {
     hoverMode: false,
@@ -23,6 +24,7 @@ const props = withDefaults(
     position: "start",
     contentClass: "",
     containerClass: "",
+    teleportTo: "body",
   },
 )
 
@@ -49,6 +51,7 @@ const placement = computed(() => {
 
 const {floatingStyles} = useFloating(triggerRef, popupRef, {
   placement,
+  strategy: props.teleportTo === "body" ? "absolute" : "fixed",
   middleware: [offset(4), flip(), shift()],
   whileElementsMounted: autoUpdate,
 })
@@ -104,7 +107,7 @@ defineExpose({hide})
     <slot name="trigger" :show="show" :hide="hide" :toggle="toggle" :is-open="isOpen" />
   </div>
 
-  <Teleport to="body">
+  <Teleport :to="teleportTo">
     <div v-if="isOpen" ref="popup" data-popup :class="containerClass" :style="floatingStyles" @mouseenter="cancelHide" @mouseleave="scheduleHide">
       <div :class="contentClass">
         <slot :hide="hide" />

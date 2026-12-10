@@ -1,17 +1,22 @@
 import {toasts} from "@/composables/useToasts"
 import {useBranchesStore} from "@/stores/branches"
+import {useFilterStore} from "@/stores/filter"
 import {useProjectScopeStore} from "@/stores/project-scope"
 import {useTaskEditorStore} from "@/stores/task-editor"
 import {useTasksStore} from "@/stores/tasks"
+import {useUiStore} from "@/stores/ui"
 import {useConfirmUnsavedModal} from "@/ui/overlays/ConfirmUnsavedModal"
+import {getActiveTagNames} from "@/utils/tags/getActiveTagNames"
 
 import type {TaskSearchResult} from "@daily/protocol"
 
 export function useSearchTaskNavigation() {
   const tasksStore = useTasksStore()
   const branchesStore = useBranchesStore()
+  const filterStore = useFilterStore()
   const projectScopeStore = useProjectScopeStore()
   const taskEditorStore = useTaskEditorStore()
+  const uiStore = useUiStore()
 
   const {open: confirmLeaveIfDirty} = useConfirmUnsavedModal()
 
@@ -24,6 +29,9 @@ export function useSearchTaskNavigation() {
     if (!task.scheduled) {
       if (taskEditorStore.editingTaskId === task.id) return "editor"
       if (!(await confirmLeaveIfDirty())) return null
+    } else {
+      filterStore.setFrame("day")
+      uiStore.setCalendarDockTab("days")
     }
 
     if (!projectScopeStore.projectIdsInScope.includes(task.branchId)) {
@@ -35,6 +43,11 @@ export function useSearchTaskNavigation() {
       return "editor"
     }
 
+    if (filterStore.activeTagIds.size) {
+      const names = projectScopeStore.isMultiProjectMode ? getActiveTagNames(tasksStore.projectTasks, filterStore.activeTagIds) : null
+      const isVisible = task.tags.some((tag) => (names ? names.has(tag.name) : filterStore.activeTagIds.has(tag.id)))
+      if (!isVisible) filterStore.clearActiveTags()
+    }
     tasksStore.setActiveDay(task.scheduled.date)
     return "board"
   }

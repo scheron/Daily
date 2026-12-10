@@ -36,6 +36,8 @@ import type {
   TaskEvent,
   TaskRelation,
   TaskRelationSets,
+  TaskSearchPage,
+  TaskSearchRequest,
   TaskSearchResult,
 } from "@daily/protocol"
 import type {Buffer} from "buffer"
@@ -170,6 +172,7 @@ export type BridgeIPC = {
   "branches:set-active": (id: Branch["id"]) => Promise<void>
 
   "search:query": (query: string) => Promise<TaskSearchResult[]>
+  "search:page": (request: TaskSearchRequest) => Promise<TaskSearchPage>
 
   "tags:get-many": () => Promise<Tag[]>
   "tags:create": (tag: Omit<Tag, "id" | "createdAt" | "updatedAt" | "deletedAt">) => Promise<Tag | null>

@@ -70,4 +70,12 @@ model = "gemini-4-neon-xhigh"
 
 [executors."antigravity".secondary]
 model = "pro"
+
+[executors."codex".primary]
+model = "gpt-6.2-astra"
+effort = "high"
+
+[executors."codex".secondary]
+model = "gpt-6.2-sol"
+effort = "high"
 ```

@@ -26,6 +26,7 @@ export type SearchOptions = {
   /** Minimum characters to match */
   minMatchCharLength?: number
   includeMatches?: boolean
+  eligibleIds?: ReadonlySet<Task["id"]>
   /** Receives scanned UTF-16 lengths and fuzzy edit-distance cells before each operation. May throw to stop the search. */
   consumeWork?: (units: number) => void
 }

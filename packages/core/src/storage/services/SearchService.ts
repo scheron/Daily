@@ -1,88 +1,77 @@
 import {TaskSearchIndex} from "../search/TaskSearchIndex"
 
-import type {Task, TaskSearchResult} from "@daily/protocol"
+import type {Task, TaskSearchPage, TaskSearchRequest, TaskSearchResult} from "@daily/protocol"
 import type {SearchOptions} from "../../types/search"
 import type {BranchModel} from "../models/BranchModel"
 import type {TaskModel} from "../models/TaskModel"
 
-/**
- * Service for searching tasks with fuzzy matching
- * Orchestrates search operations and enriches results with branch information
- */
 export class SearchService {
-  private searchIndex: TaskSearchIndex
+  private _searchIndex = new TaskSearchIndex()
 
   constructor(
-    private taskModel: TaskModel,
-    private branchModel: BranchModel,
-  ) {
-    this.searchIndex = new TaskSearchIndex()
-  }
+    private _taskModel: TaskModel,
+    private _branchModel: BranchModel,
+  ) {}
 
-  /**
-   * Initialize the search index with all tasks
-   * Should be called once on app startup
-   */
   async initializeIndex(): Promise<void> {
-    const tasks = this.getEnrichedTasks()
-    this.searchIndex.setTasks(tasks)
+    this._searchIndex.setTasks(this._taskModel.getTaskList({includeBacklog: true}))
   }
 
-  /**
-   * Search for tasks matching the query
-   * Returns enriched tasks with match information sorted by relevance
-   */
   async searchTasks(query: string, options?: SearchOptions): Promise<TaskSearchResult[]> {
-    if (!query.trim()) {
-      return []
-    }
+    if (!query.trim()) return []
 
-    const searchResults = this.searchIndex.search(query, options)
-
-    const allBranches = this.branchModel.getBranchList({includeDeleted: true})
-    const branchMap = new Map(allBranches.map((branch) => [branch.id, branch]))
-
-    const results: TaskSearchResult[] = []
-    for (const result of searchResults) {
-      const task = this.taskModel.getTask(result.task.id)
-      if (task) {
-        results.push({
-          task,
-          branch: branchMap.get(task.branchId) ?? null,
-          matches: result.matches,
-          score: result.score,
-        })
-      }
-    }
-
-    return results
+    const matches = this._searchIndex.search(query, options)
+    return this._hydrate(matches.map(({task, matches, score}) => ({id: task.id, matches, score})))
   }
 
-  /**
-   * Update a task in the search index
-   */
+  async searchTaskPage(request: TaskSearchRequest): Promise<TaskSearchPage> {
+    const query = request.query.trim()
+    const {projectIds, milestoneIds, tagIds, statuses, plannedDate} = request
+    if (
+      !query &&
+      !projectIds?.length &&
+      !milestoneIds?.length &&
+      !tagIds?.length &&
+      !statuses?.length &&
+      (!plannedDate || plannedDate.kind === "any")
+    ) {
+      return {items: [], total: 0}
+    }
+
+    const eligibleIds = this._taskModel.getSearchCandidateIds(request)
+    const offset = Number.isSafeInteger(request.offset) ? Math.max(0, request.offset ?? 0) : 0
+    const limit = Number.isSafeInteger(request.limit) ? Math.max(0, Math.min(request.limit ?? 100, 100)) : 100
+
+    if (!query) {
+      const page = eligibleIds.slice(offset, offset + limit).map((id) => ({id, score: 0}))
+      return {items: this._hydrate(page), total: eligibleIds.length}
+    }
+
+    const ranked = this._searchIndex.search(query, {eligibleIds: new Set(eligibleIds), limit: eligibleIds.length})
+    const page = ranked.slice(offset, offset + limit).map(({task, score, matches}) => ({id: task.id, score, matches}))
+    return {items: this._hydrate(page), total: ranked.length}
+  }
+
   async updateTaskInIndex(task: Task): Promise<void> {
-    this.searchIndex.updateTask(task)
+    this._searchIndex.updateTask(task)
   }
 
-  /**
-   * Remove a task from the search index
-   */
   removeTaskFromIndex(taskId: string) {
-    this.searchIndex.removeTask(taskId)
+    this._searchIndex.removeTask(taskId)
   }
 
-  /**
-   * Get the current index size (number of indexed tasks)
-   */
   getIndexSize(): number {
-    return this.searchIndex.getSize()
+    return this._searchIndex.getSize()
   }
 
-  /**
-   * Get all tasks enriched with full tag objects (already done by TaskModel via SQL JOINs)
-   */
-  private getEnrichedTasks(): Task[] {
-    return this.taskModel.getTaskList({includeBacklog: true})
+  private _hydrate(page: (Pick<TaskSearchResult, "matches" | "score"> & {id: Task["id"]})[]): TaskSearchResult[] {
+    if (!page.length) return []
+
+    const branches = this._branchModel.getBranchList({includeDeleted: true})
+    const branchMap = new Map(branches.map((branch) => [branch.id, branch]))
+    return page.flatMap(({id, ...result}) => {
+      const task = this._taskModel.getTask(id)
+      return task ? [{...result, task, branch: branchMap.get(task.branchId) ?? null}] : []
+    })
   }
 }

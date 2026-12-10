@@ -51,6 +51,8 @@ import type {
   TaskEvent,
   TaskRelation,
   TaskRelationSets,
+  TaskSearchPage,
+  TaskSearchRequest,
   TaskSearchResult,
 } from "@daily/protocol"
 import type {PartialDeep} from "type-fest"
@@ -501,6 +503,10 @@ export class StorageController implements IStorageController {
   //#region SEARCH
   async searchTasks(query: string): Promise<TaskSearchResult[]> {
     return this.workStorage.searchTasks(query)
+  }
+
+  async searchTaskPage(request: TaskSearchRequest): Promise<TaskSearchPage> {
+    return this.searchService.searchTaskPage(request)
   }
   //#endregion
 

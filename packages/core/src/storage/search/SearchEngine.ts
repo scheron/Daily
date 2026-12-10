@@ -50,6 +50,7 @@ export class SearchEngine {
     const maxDistance = Math.floor(normalizedQuery.length / 4)
 
     for (const task of this._collection) {
+      if (options?.eligibleIds && !options.eligibleIds.has(task.id)) continue
       options?.consumeWork?.(task.content.length)
       const lowerContent = task.content.toLowerCase()
       const normalizedContent = task.plainText

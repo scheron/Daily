@@ -4,7 +4,7 @@ import {notUndefined} from "@daily/std"
 import {logger} from "../../utils/logger"
 import {rowToTask} from "./_rowMappers"
 
-import type {Branch, ISODate, Milestone, Tag, Task} from "@daily/protocol"
+import type {Branch, ISODate, Milestone, Tag, Task, TaskSearchRequest} from "@daily/protocol"
 import type {SqliteDriver} from "../../database/SqliteDriver"
 import type {TaskInternal} from "../../types/storage"
 
@@ -89,6 +89,48 @@ export class TaskModel {
     logger.info(logger.CONTEXT.TASKS, `Loaded ${rows.length} tasks from database`)
 
     return rows.map(rowToTask)
+  }
+
+  getSearchCandidateIds({projectIds, milestoneIds, statuses, tagIds, plannedDate}: TaskSearchRequest): Task["id"][] {
+    const conditions = ["t.deleted_at IS NULL"]
+    const values: string[] = []
+
+    if (projectIds?.length) {
+      conditions.push("COALESCE(t.branch_id, ?) IN (SELECT value FROM json_each(?))")
+      values.push(NO_PROJECT_ID, JSON.stringify(projectIds))
+    }
+    if (milestoneIds?.length) {
+      conditions.push("t.milestone_id IN (SELECT value FROM json_each(?))")
+      values.push(JSON.stringify(milestoneIds))
+    }
+    if (statuses?.length) {
+      conditions.push("t.status IN (SELECT value FROM json_each(?))")
+      values.push(JSON.stringify(statuses))
+    }
+    if (tagIds?.length) {
+      conditions.push(`EXISTS (
+        SELECT 1 FROM task_tags tt JOIN tags tg ON tg.id = tt.tag_id AND tg.deleted_at IS NULL
+        WHERE tt.task_id = t.id AND tt.tag_id IN (SELECT value FROM json_each(?))
+      )`)
+      values.push(JSON.stringify(tagIds))
+    }
+
+    switch (plannedDate?.kind) {
+      case "date":
+        conditions.push("t.scheduled_date = ?")
+        values.push(plannedDate.date)
+        break
+      case "range":
+        conditions.push("t.scheduled_date BETWEEN ? AND ?")
+        values.push(plannedDate.start, plannedDate.end)
+        break
+      case "undated":
+        conditions.push("t.scheduled_date IS NULL")
+        break
+    }
+
+    const sql = `SELECT t.id FROM tasks t WHERE ${conditions.join(" AND ")} ORDER BY t.scheduled_date, t.order_index, t.id`
+    return (this.db.prepare(sql).all(...values) as {id: Task["id"]}[]).map(({id}) => id)
   }
 
   getTask(id: Task["id"]): Task | null {

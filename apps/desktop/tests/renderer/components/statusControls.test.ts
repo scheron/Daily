@@ -5,7 +5,7 @@ import {beforeEach, expect, it} from "vitest"
 
 import {groupTasksByDay} from "@daily/protocol"
 
-import {mount} from "@vue/test-utils"
+import {flushPromises, mount} from "@vue/test-utils"
 import {mockBridgeIPC} from "../../helpers/bridgeIPC"
 import {makeTask} from "../../helpers/taskFixtures"
 
@@ -16,25 +16,36 @@ beforeEach(() => {
   setActivePinia(createPinia())
 })
 
-it("offers search filters for every true status and emits Ready to Merge", async () => {
-  const {default: Toolbar} = await import(`${SRC}/ui/overlays/SearchModal/{fragments}/SearchToolbar/SearchToolbar.vue`)
-  const wrapper = mount(Toolbar, {
-    props: {filterQuery: "", filterStatus: "all", searching: false, hasItems: true},
-    global: {directives: {tooltip: {}}},
+it("offers search filters for every true status and finds Ready to Merge without a query", async () => {
+  const task = makeTask({status: "ready_to_merge", content: "Ready to ship"})
+  mockBridgeIPC({
+    async "search:page"({statuses}) {
+      return statuses.includes(task.status) ? {items: [{task, branch: null, score: 0}], total: 1} : {items: [], total: 0}
+    },
   })
-  expect(wrapper.findAll("button[aria-label]").map((button) => button.attributes("aria-label"))).toEqual([
-    "All statuses",
-    "Backlog",
-    "To Do",
-    "Ready for Agent",
-    "In Progress",
-    "Ready to Merge",
-    "Done",
-    "Cancelled",
-  ])
-  await wrapper.find("button[aria-label='Ready to Merge']").trigger("click")
-  expect(wrapper.emitted("update:filter-status")).toEqual([["ready_to_merge"]])
-  wrapper.unmount()
+  const {default: SearchModal} = await import(`${SRC}/ui/overlays/SearchModal/SearchModal.vue`)
+  const wrapper = mount(SearchModal, {global: {directives: {tooltip: {}}}})
+  try {
+    await wrapper
+      .findAll('button[aria-expanded="false"]')
+      .find((button) => button.text().startsWith("Status"))
+      .trigger("click")
+    const options = wrapper.findAll("button[aria-pressed]")
+    expect(options.map((button) => button.text())).toEqual([
+      "Backlog",
+      "To Do",
+      "Ready for Agent",
+      "In Progress",
+      "Ready to Merge",
+      "Done",
+      "Cancelled",
+    ])
+    await options.find((button) => button.text() === "Ready to Merge").trigger("click")
+    await flushPromises()
+    expect(wrapper.get("article").text()).toContain("Ready to ship")
+  } finally {
+    wrapper.unmount()
+  }
 })
 
 it("renders seven real calendar counts in Agents and groups them in Normal", async () => {

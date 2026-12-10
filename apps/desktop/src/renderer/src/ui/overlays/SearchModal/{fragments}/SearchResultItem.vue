@@ -6,65 +6,75 @@ import {toDateLabel} from "@daily/std"
 
 import {useMarkdownPreview} from "@/composables/useMarkdownPreview"
 import {TASK_COLUMNS} from "@/constants/ui"
+import BaseButton from "@/ui/base/BaseButton"
 import BaseIcon from "@/ui/base/BaseIcon.vue"
 import BaseTag from "@/ui/base/BaseTag"
+import ProjectIcon from "@/ui/common/(icons)/ProjectIcon.vue"
 import {getProjectName} from "@/utils/projects/getProjectName"
 import {cn} from "@/utils/ui/tailwindcss"
 
 import type {TaskSearchResult} from "@daily/protocol"
 
-const props = defineProps<{result: TaskSearchResult}>()
+const props = defineProps<{result: TaskSearchResult; milestoneName?: string | null}>()
+const emit = defineEmits<{open: []}>()
 
-const containerRef = useTemplateRef<HTMLDivElement>("container")
+const containerRef = useTemplateRef("container")
 
-const statusIcon = computed(() => TASK_COLUMNS.find((column) => column.status === props.result.task.status)!.icon)
+const status = computed(() => TASK_COLUMNS.find((column) => column.status === props.result.task.status)!)
+const statusIconClass = computed(() => cn("size-3.5", status.value.textClass))
 const sortedTags = computed(() => sortTags(props.result.task.tags))
-const branchName = computed(() => getProjectName(props.result.branch))
+const projectName = computed(() => getProjectName(props.result.branch))
+const plannedDate = computed(() => {
+  const date = props.result.task.scheduled?.date
+  return date ? toDateLabel(date, {short: true}) : "No date"
+})
 const content = computed(() => props.result.task.content)
-const previewOptions = computed(() => ({isCompact: true, matches: props.result.matches}))
+const previewOptions = computed(() => ({isCompact: false, matches: props.result.matches}))
 
 useMarkdownPreview(containerRef, content, previewOptions)
 
-const statusIconClass = computed(() =>
-  cn(
-    "size-4",
-    {
-      done: "text-success",
-      cancelled: "text-warning",
-      backlog: "text-base-content/70",
-      ready_for_agent: "text-error",
-      ready_to_merge: "text-info",
-      todo: "text-base-content/80",
-      in_progress: "text-accent",
-    }[props.result.task.status],
-  ),
-)
+function onClick(event: MouseEvent) {
+  if (event.target instanceof Element && event.target.closest("a, button, input")) return
+  if (!window.getSelection()?.isCollapsed) return
+  emit("open")
+}
 </script>
 
 <template>
-  <div class="hover:border-accent border-base-300 shadow-xs flex flex-col gap-2 rounded-lg border px-2 py-2 transition-colors duration-200">
-    <div class="flex items-center justify-between gap-2">
-      <div class="flex items-center gap-1.5">
-        <span class="text-base-content/60 text-xs"> {{ result.task.scheduled ? toDateLabel(result.task.scheduled.date) : "No date" }} </span>
-        <span class="bg-base-300 text-base-content/70 rounded px-1.5 py-0.5 text-[9px] font-medium">{{ branchName }}</span>
-      </div>
-      <BaseIcon :name="statusIcon" :class="statusIconClass" />
+  <article
+    class="hover:border-accent/50 focus-within:border-accent/50 border-base-300 min-w-0 cursor-pointer rounded-lg border px-3 py-2"
+    @click="onClick"
+  >
+    <div class="text-base-content/70 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+      <span class="flex items-center gap-1">
+        <BaseIcon name="calendar" class="size-3.5" />
+        {{ plannedDate }}
+      </span>
+      <span class="flex min-w-0 items-center gap-1">
+        <ProjectIcon :project="result.branch" class="size-3.5 shrink-0" />
+        <span class="truncate">{{ projectName }}</span>
+      </span>
+      <span v-if="milestoneName" class="flex min-w-0 items-center gap-1">
+        <BaseIcon name="milestone" class="text-accent size-3.5 shrink-0" />
+        <span class="truncate">{{ milestoneName }}</span>
+      </span>
+      <span class="ml-auto flex items-center gap-1">
+        <BaseIcon :name="status.icon" :class="statusIconClass" />
+        {{ status.label }}
+      </span>
+      <BaseButton type="button" variant="ghost" icon="chevron-right" size="xs" aria-label="Open task" @click="emit('open')" />
     </div>
 
-    <div class="text-base-content px-1 text-[10px]">
-      <div ref="container" class="search-result-content-viewer"></div>
-    </div>
+    <div ref="container" class="search-preview text-base-content mt-1 min-w-0 overflow-x-auto text-sm [overflow-wrap:anywhere]" />
 
-    <div v-if="sortedTags.length" class="flex flex-wrap gap-0.5">
-      <BaseTag v-for="tag in sortedTags" :key="tag.id" :selectable="false" :tag="tag" />
+    <div v-if="sortedTags.length" class="mt-2 flex flex-wrap gap-1">
+      <BaseTag v-for="tag in sortedTags" :key="tag.id" tabindex="-1" class="pointer-events-none" :tag size="sm" />
     </div>
-  </div>
+  </article>
 </template>
 
 <style scoped>
-.search-result-content-viewer {
-  width: 100%;
-  overflow-x: auto;
-  overflow-y: hidden;
+.search-preview :deep(.markdown-preview) {
+  font-family: inherit;
 }
 </style>

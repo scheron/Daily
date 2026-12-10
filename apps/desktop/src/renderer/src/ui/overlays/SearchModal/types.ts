@@ -1,3 +1,3 @@
-import type {TaskStatus} from "@daily/protocol"
+import type {TaskSearchRequest} from "@daily/protocol"
 
-export type TasksFilter = "all" | TaskStatus
+export type SearchFilters = Omit<TaskSearchRequest, "query" | "offset" | "limit">

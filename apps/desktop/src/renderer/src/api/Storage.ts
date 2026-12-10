@@ -16,6 +16,8 @@ import type {
   TaskPriority,
   TaskRelation,
   TaskRelationSets,
+  TaskSearchPage,
+  TaskSearchRequest,
   TaskSearchResult,
   TaskStatus,
 } from "@daily/protocol"
@@ -169,6 +171,10 @@ class _Storage {
       console.error("Failed to search tasks", error)
       return []
     }
+  }
+
+  async searchTaskPage(request: TaskSearchRequest): Promise<TaskSearchPage> {
+    return await window.BridgeIPC["search:page"](request)
   }
 
   async getDeletedTasks(params: {branchId?: Branch["id"]}): Promise<Task[]> {

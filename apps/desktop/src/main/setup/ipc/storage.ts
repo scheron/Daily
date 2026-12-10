@@ -3,7 +3,7 @@ import {ipcMain} from "electron"
 import {createSharedStorageHandlers} from "@main/utils/storage/createSharedStorageHandlers"
 
 import type {IStorageController} from "@daily/core"
-import type {Branch, Milestone, MoveTaskByOrderParams, Subtask, Tag, Task, TaskComment, TaskRelationSets} from "@daily/protocol"
+import type {Branch, Milestone, MoveTaskByOrderParams, Subtask, Tag, Task, TaskComment, TaskRelationSets, TaskSearchRequest} from "@daily/protocol"
 import type {PartialDeep} from "type-fest"
 
 // prettier-ignore
@@ -49,6 +49,7 @@ export function setupStorageIPC(getStorage: () => IStorageController | null) {
   ipcMain.handle("branches:set-active", (_e, id: Branch["id"]) => getStorage()?.setActiveBranch(id))
 
   ipcMain.handle("search:query", (_e, query: string) => getStorage()?.searchTasks(query))
+  ipcMain.handle("search:page", (_e, request: TaskSearchRequest) => getStorage()?.searchTaskPage(request) ?? {items: [], total: 0})
 
   ipcMain.handle("tags:create", (_e, tag: Omit<Tag, "id" | "createdAt" | "updatedAt">) => getStorage()?.createTag(tag))
   ipcMain.handle("tags:delete", (_e, id: Tag["id"]) => getStorage()?.deleteTag(id))

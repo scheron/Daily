@@ -39,6 +39,8 @@ import type {
   TaskEvent,
   TaskRelation,
   TaskRelationSets,
+  TaskSearchPage,
+  TaskSearchRequest,
   TaskSearchResult,
 } from "@daily/protocol"
 import type {
@@ -199,6 +201,7 @@ contextBridge.exposeInMainWorld("BridgeIPC", {
   "branches:set-active": (id: Branch["id"]) => ipcRenderer.invoke("branches:set-active", id),
 
   "search:query": (query: string) => ipcRenderer.invoke("search:query", query) as Promise<TaskSearchResult[]>,
+  "search:page": (request: TaskSearchRequest) => ipcRenderer.invoke("search:page", request) as Promise<TaskSearchPage>,
 
   "tags:get-many": () => ipcRenderer.invoke("tags:get-many") as Promise<Tag[]>,
   "tags:create": (tag: Omit<Tag, "id" | "createdAt" | "updatedAt" | "deletedAt">) => ipcRenderer.invoke("tags:create", tag),

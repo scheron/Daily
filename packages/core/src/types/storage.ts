@@ -35,6 +35,8 @@ import type {
   TaskEvent,
   TaskRelation,
   TaskRelationSets,
+  TaskSearchPage,
+  TaskSearchRequest,
   TaskSearchResult,
 } from "@daily/protocol"
 import type {ReplaceValue} from "@daily/std"
@@ -145,6 +147,7 @@ export interface IStorageController {
   makeTaskFromSubtask(id: Subtask["id"]): Promise<Task | null>
 
   searchTasks(query: string): Promise<TaskSearchResult[]>
+  searchTaskPage(request: TaskSearchRequest): Promise<TaskSearchPage>
 
   getTagList(branchId?: Branch["id"]): Promise<Tag[]>
   getTag(id: Tag["id"]): Promise<Tag | null>

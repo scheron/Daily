@@ -2,8 +2,10 @@ import {createPinia, disposePinia, setActivePinia} from "pinia"
 import {expect, it, vi} from "vitest"
 
 import {useBranchesStore} from "@/stores/branches"
+import {useFilterStore} from "@/stores/filter"
 import {useSettingsStore} from "@/stores/settings"
 import {useTaskEditorStore} from "@/stores/task-editor"
+import {useTasksStore} from "@/stores/tasks"
 import {useUiStore} from "@/stores/ui"
 import {useSearchTaskNavigation} from "@/ui/overlays/SearchModal/composables/useSearchTaskNavigation"
 import {mockBridgeIPC} from "../../helpers/bridgeIPC"
@@ -80,6 +82,33 @@ it("makes the result's project active without collapsing the Day set when the bo
 
     expect(switchProject).not.toHaveBeenCalled()
     expect(settingsStore.settings?.branch).toEqual({activeId: "a", isAllProjects: false, selectedIds: ["b", "a"]})
+  } finally {
+    disposePinia(pinia)
+  }
+})
+
+it("reveals a dated result on the Day frame without an excluding board tag", async () => {
+  mockBridgeIPC()
+  const pinia = createPinia()
+  setActivePinia(pinia)
+
+  try {
+    const settingsStore = useSettingsStore()
+    await settingsStore.revalidate()
+    const uiStore = useUiStore()
+    const filterStore = useFilterStore()
+    const tasksStore = useTasksStore()
+    uiStore.setFrame("milestone")
+    uiStore.setCalendarDockTab("milestones")
+    filterStore.setActiveTags("different-tag")
+
+    const task = makeTask()
+    await expect(useSearchTaskNavigation().prepareNavigation({task, branch: null, score: 0})).resolves.toBe("board")
+
+    expect(uiStore.frame).toBe("day")
+    expect(uiStore.calendarDockTab).toBe("days")
+    expect(tasksStore.activeDay).toBe(task.scheduled?.date)
+    expect(filterStore.activeTagIds.size).toBe(0)
   } finally {
     disposePinia(pinia)
   }

@@ -1,4 +1,24 @@
-import type {Branch, Task} from "./storage"
+import type {ISODate} from "./common"
+import type {Branch, Milestone, Tag, Task, TaskStatus} from "./storage"
+
+export type PlannedDateFilter = {kind: "any"} | {kind: "date"; date: ISODate} | {kind: "range"; start: ISODate; end: ISODate} | {kind: "undated"}
+
+/** Empty groups impose no restriction. Values in a group are alternatives, and active groups are combined. */
+export type TaskSearchRequest = {
+  query: string
+  projectIds?: Branch["id"][]
+  milestoneIds?: Milestone["id"][]
+  tagIds?: Tag["id"][]
+  statuses?: TaskStatus[]
+  plannedDate?: PlannedDateFilter
+  limit?: number
+  offset?: number
+}
+
+export type TaskSearchPage = {
+  items: TaskSearchResult[]
+  total: number
+}
 
 /**
  * Match information for highlighting
