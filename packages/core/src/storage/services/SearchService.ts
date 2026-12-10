@@ -10,7 +10,7 @@ import type {BranchModel} from "../models/BranchModel"
 import type {TaskModel} from "../models/TaskModel"
 
 export class SearchService {
-  private _searchIndex = new TaskSearchIndex()
+  private _searchIndex = new TaskSearchIndex(Infinity)
   private _contentFingerprints = new Map<Task["id"], string>()
 
   constructor(

@@ -32,20 +32,24 @@ export function useSearch(filters: MaybeRefOrGetter<SearchFilters | null>) {
 
   const {start: debounceSearch, stop: cancelDebounce, isPending: isDebouncing} = useTimeoutFn(search, 300, {immediate: false})
 
-  async function search(request: TaskSearchRequest, previous: TaskSearchPage | null = null) {
+  async function search(request: TaskSearchRequest, mode: "start" | "refresh" | "more" = "start") {
     if (disposed || request !== criteria.value) return
+    const previous = mode === "start" ? null : (current.value?.page ?? null)
     const pending: SearchSnapshot = {request, page: previous, status: "loading"}
     snapshot.value = pending
     try {
       const page = await Storage.searchTaskPage({
         ...request,
-        offset: previous?.items.length ?? 0,
+        offset: mode === "more" ? (previous?.items.length ?? 0) : 0,
         limit: 30,
         ...(previous && {revision: previous.revision}),
       })
       if (disposed || request !== criteria.value || snapshot.value !== pending) return
-      const items = previous?.revision === page.revision ? [...previous.items, ...page.items] : page.items
-      snapshot.value = {request, page: {...page, items}, status: "ready"}
+      let nextPage = page
+      if (previous?.revision === page.revision) {
+        nextPage = mode === "more" ? {...page, items: [...previous.items, ...page.items]} : previous
+      }
+      snapshot.value = {request, page: nextPage, status: "ready"}
     } catch (error) {
       if (disposed || request !== criteria.value || snapshot.value !== pending) return
       console.error("Search failed:", error)
@@ -55,7 +59,7 @@ export function useSearch(filters: MaybeRefOrGetter<SearchFilters | null>) {
 
   function loadMore() {
     const result = current.value
-    if (result?.page && !isSearching.value && items.value.length < total.value) void search(result.request, result.page)
+    if (result?.page && !isSearching.value && items.value.length < total.value) void search(result.request, "more")
   }
 
   watch(
@@ -66,11 +70,11 @@ export function useSearch(filters: MaybeRefOrGetter<SearchFilters | null>) {
       if (request.query && request.query !== previous?.query) debounceSearch(request)
       else void search(request)
     },
-    {flush: "sync", immediate: true},
+    {immediate: true},
   )
   const {off} = storageChanges.onStorageDataChanged(({tasks, branches, milestones, tags}) => {
-    const request = criteria.value
-    if (request && !isDebouncing.value && (tasks || branches || milestones || tags)) void search(request)
+    const result = current.value
+    if (result && !isDebouncing.value && (tasks || branches || milestones || tags)) void search(result.request, "refresh")
   })
   tryOnScopeDispose(() => {
     disposed = true

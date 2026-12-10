@@ -1,18 +1,20 @@
-import {effectScope, watch} from "vue"
+import {effectScope, nextTick, watch} from "vue"
 import {createPinia, disposePinia, setActivePinia} from "pinia"
-import {expect, it} from "vitest"
+import {expect, it, vi} from "vitest"
 
 import {useBranchesStore} from "@/stores/branches"
 import {useMilestonesStore} from "@/stores/milestones"
+import {useStorageChangesStore} from "@/stores/storage-changes"
 import {useTagsStore} from "@/stores/tags"
 import {useTasksStore} from "@/stores/tasks"
 import {useSearchFilters} from "@/ui/overlays/SearchModal/composables/useSearchFilters"
 import {mockBridgeIPC} from "../../helpers/bridgeIPC"
 import {makeTask} from "../../helpers/taskFixtures"
 
+import type {Changeset} from "@daily/core"
 import type {Branch, Milestone, Tag} from "@daily/protocol"
 
-it.each(["project", "milestone"])("clears a deleted %s from the request without resetting the other filters", (kind) => {
+it.each(["project", "milestone"])("clears a deleted %s from the request without resetting the other filters", async (kind) => {
   mockBridgeIPC()
   const pinia = createPinia()
   setActivePinia(pinia)
@@ -32,6 +34,7 @@ it.each(["project", "milestone"])("clears a deleted %s from the request without 
     const deletedAt = "2026-12-11T00:00:00Z"
     if (kind === "project") branchesStore.branches = [{...project, deletedAt}]
     else milestonesStore.milestones = [{...milestone, deletedAt}]
+    await nextTick()
 
     expect(controls.filters.value).toMatchObject({statuses: ["done"], [kind === "project" ? "projectIds" : "milestoneIds"]: []})
   } finally {
@@ -40,7 +43,7 @@ it.each(["project", "milestone"])("clears a deleted %s from the request without 
   }
 })
 
-it("keeps a selected name until its last live tag is removed", () => {
+it("keeps a selected name until its last live tag is removed", async () => {
   mockBridgeIPC()
   const pinia = createPinia()
   setActivePinia(pinia)
@@ -55,12 +58,42 @@ it("keeps a selected name until its last live tag is removed", () => {
     controls.toggleStatus("done")
 
     store.tags = [last]
+    await nextTick()
     expect(controls.selection.value.tagNames).toEqual(["work"])
     expect(controls.filters.value?.tagIds).toEqual([last.id])
 
     store.tags = [{...last, deletedAt: "2026-12-11T00:00:00Z"}]
+    await nextTick()
     expect(controls.selection.value.tagNames).toEqual([])
     expect(controls.filters.value).toMatchObject({tagIds: [], statuses: ["done"]})
+  } finally {
+    scope.stop()
+    disposePinia(pinia)
+  }
+})
+
+it("keeps a shared tag selected when sync deletes the only selected project", async () => {
+  const subscribe = vi.fn<(callback: (changeset: Changeset) => void) => void>()
+  mockBridgeIPC({"storage:on-changed": subscribe})
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  const scope = effectScope()
+  try {
+    useBranchesStore().branches = [makeProject("a"), makeProject("b")]
+    useTagsStore().tags = [makeTag("a-shared", "a", "shared"), makeTag("b-shared", "b", "shared"), makeTag("a-only", "a", "only")]
+    useStorageChangesStore()
+    const controls = scope.run(useSearchFilters)!
+    controls.toggleProject("a")
+    controls.toggleTag("shared")
+    controls.toggleTag("only")
+    await nextTick()
+
+    const [[broadcast]] = subscribe.mock.calls
+    broadcast({tags: {removed: ["a-shared", "a-only"]}, branches: {removed: ["a"]}})
+    await nextTick()
+
+    expect(controls.selection.value.tagNames).toEqual(["shared"])
+    expect(controls.filters.value).toMatchObject({projectIds: [], tagIds: ["b-shared"]})
   } finally {
     scope.stop()
     disposePinia(pinia)

@@ -1,6 +1,7 @@
 // @ts-nocheck
 import {afterEach, describe, expect, it, vi} from "vitest"
 
+import {TaskSearchIndex} from "@core/storage/search/TaskSearchIndex"
 import {buildSnapshot} from "@core/utils/sync/snapshot/buildSnapshot"
 import {makeControllerHarness as makeHarness, makeTaskInput} from "../../helpers/storageControllerHarness"
 
@@ -38,6 +39,26 @@ describe("StorageController — search", () => {
     const results = await controller.searchTasks("splines")
 
     expect(results.map((r) => r.task.content)).toContain("Reticulate the splines")
+  })
+
+  it("finds an exact match within the agent budget among hundreds of long tasks", () => {
+    const {db: database, taskModel} = makeHarness()
+    db = database
+    const query = "weekly planning checklist"
+    const match = taskModel.createTask(makeTaskInput({content: query}))
+    const content = "z".repeat(20_000)
+    const tasks = [match, ...Array.from({length: 399}, () => taskModel.createTask(makeTaskInput({content})))]
+    let budget = 150_000_000
+    const index = new TaskSearchIndex()
+    index.setTasks(tasks, consumeWork)
+
+    const found = index.search(query, {limit: tasks.length, includeMatches: false, consumeWork})
+    expect(found.map(({task}) => task.id)).toEqual([match.id])
+
+    function consumeWork(units: number) {
+      budget -= units
+      if (budget < 0) throw new Error("SEARCH_BUDGET_EXCEEDED")
+    }
   })
 })
 

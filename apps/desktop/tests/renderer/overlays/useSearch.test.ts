@@ -20,6 +20,54 @@ beforeEach(() => {
 
 afterEach(() => disposePinia(pinia))
 
+it("keeps loaded pages visible through an unrelated refresh and resumes at the next offset", async () => {
+  vi.useFakeTimers()
+  const scope = effectScope()
+  try {
+    const results = Array.from({length: 61}, (_, index) => ({
+      task: makeTask({id: `task-${index}`, branchId: "a"}),
+      branch: null,
+      score: 0,
+    }))
+    const refresh = Promise.withResolvers<TaskSearchPage>()
+    const subscribe = vi.fn<(callback: (changeset: Changeset) => void) => void>()
+    const firstPage = {items: results.slice(0, 30), total: 61, revision: "unchanged"}
+    const request = vi.fn(
+      async ({offset = 0, limit = 30}: TaskSearchRequest): Promise<TaskSearchPage> => ({
+        ...firstPage,
+        items: results.slice(offset, offset + limit),
+      }),
+    )
+    mockBridgeIPC({"search:page": request, "storage:on-changed": subscribe})
+    useTasksStore().tasks = [makeTask({id: "outside", branchId: "b"})]
+    const search = scope.run(() => useSearch({projectIds: ["a"]}))!
+    const [[broadcast]] = subscribe.mock.calls
+    await vi.advanceTimersByTimeAsync(0)
+    search.loadMore()
+    await vi.advanceTimersByTimeAsync(0)
+    const loaded = results.slice(0, 60)
+    expect(search.items.value).toEqual(loaded)
+
+    request.mockImplementationOnce(() => refresh.promise)
+    broadcast({tasks: {removed: ["outside"]}})
+    expect(search.isSearching.value).toBe(true)
+    expect(search.items.value).toEqual(loaded)
+    expect(search.total.value).toBe(61)
+
+    refresh.resolve(firstPage)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(search.items.value).toEqual(loaded)
+    expect(search.isSearching.value).toBe(false)
+
+    search.loadMore()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(search.items.value).toEqual(results)
+  } finally {
+    scope.stop()
+    vi.useRealTimers()
+  }
+})
+
 it("refreshes Done results on a committed task change and ignores the old page", async () => {
   vi.useFakeTimers()
   const scope = effectScope()
