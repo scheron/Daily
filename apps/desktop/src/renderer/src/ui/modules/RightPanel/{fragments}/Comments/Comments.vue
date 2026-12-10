@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import {computed, nextTick, ref, watch} from "vue"
 import {useNow} from "@vueuse/core"
+import {storeToRefs} from "pinia"
 
 import {toISODate} from "@daily/std"
 
+import {useTaskEditorStore} from "@/stores/task-editor"
 import BaseButton from "@/ui/base/BaseButton"
 import BaseIcon from "@/ui/base/BaseIcon.vue"
 import {useTaskComments} from "@/ui/modules/RightPanel/composables/useTaskComments"
@@ -19,8 +21,11 @@ type ActivityItem = {key: string; at: string; comment?: TaskComment; event?: Tas
 
 let commentOpener: HTMLElement | null = null
 
+const {editingTaskId} = storeToRefs(useTaskEditorStore())
+
 const isOnlyComments = ref(false)
 const isNewestFirst = ref(true)
+const collapsedDays = ref(new Set<string>())
 
 const sortVariant = computed(() => (isNewestFirst.value ? "ghost-muted-selected" : "ghost-muted"))
 const commentsVariant = computed(() => (isOnlyComments.value ? "ghost-muted-selected" : "ghost-muted"))
@@ -54,10 +59,16 @@ const days = computed(() => {
   return [...groups].map(([day, entries]) => ({day, entries}))
 })
 
+function toggleDay(day: string) {
+  if (!collapsedDays.value.delete(day)) collapsedDays.value.add(day)
+}
+
 function openComment(id: TaskComment["id"], event: MouseEvent) {
   commentOpener = event.currentTarget as HTMLElement
   nestedTarget.value = {kind: "comment", id}
 }
+
+watch(editingTaskId, () => collapsedDays.value.clear())
 
 watch(nestedTarget, async (target, previous) => {
   if (target || previous?.kind !== "comment") return
@@ -100,14 +111,19 @@ watch(nestedTarget, async (target, previous) => {
 
     <div v-else>
       <section v-for="group in days" :key="group.day" :aria-labelledby="`activity-day-${group.day}`" class="mt-1.5 first:mt-1">
-        <h3
-          :id="`activity-day-${group.day}`"
-          class="text-base-content/70 mb-1.5 flex items-center gap-2 px-4 text-[.8rem] font-semibold leading-normal"
-        >
-          <span aria-hidden="true" class="bg-base-content/10 h-px flex-1" />
-          {{ toActivityDateLabel(group.day, today) }}
+        <h3 :id="`activity-day-${group.day}`" class="text-base-content/70 mx-4 mb-1.5 text-[.8rem] font-semibold leading-normal">
+          <button
+            type="button"
+            :aria-expanded="!collapsedDays.has(group.day)"
+            :aria-controls="`activity-entries-${group.day}`"
+            class="focus-visible-accent hover:bg-base-content/5 flex min-h-6 w-full cursor-pointer items-center justify-between gap-2 rounded text-left outline-none"
+            @click="toggleDay(group.day)"
+          >
+            <span>{{ toActivityDateLabel(group.day, today) }}</span>
+            <BaseIcon :name="collapsedDays.has(group.day) ? 'plus' : 'minus'" aria-hidden="true" class="pointer-events-none size-4" />
+          </button>
         </h3>
-        <div class="mx-4">
+        <div v-show="!collapsedDays.has(group.day)" :id="`activity-entries-${group.day}`" class="mx-4">
           <template v-for="item in group.entries" :key="item.key">
             <CommentItem
               v-if="item.comment"
