@@ -7,4 +7,4 @@
 - [project-menu](project-menu.md) (12 rules) — A project list with search. In the dock, it changes the active project. For a task, it sets the task's project.
 - [sync](sync.md) (4 rules) — How the app and a sync provider exchange snapshots, and what survives slow or broken connections.
 - [task-copy](task-copy.md) (2 rules) — Copying a whole task with its subtasks to the clipboard for agents and editors.
-- [task-search](task-search.md) (1 rule) — Text search over tasks, with filters, ranking and pages.
+- [task-search](task-search.md) (5 rules) — Text search over tasks, with filters, ranking and pages.
