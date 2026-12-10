@@ -1,6 +1,6 @@
 # Product Specification
 
-- [activity](activity.md) (2 rules) — Comments and history events shown together in task details.
+- [activity](activity.md) (3 rules) — Comments and history events shown together in task details.
 - [agent-connection](agent-connection.md) (3 rules) — How an MCP client gets access to a Daily server: client identification, registration and approval on a Mac.
 - [mcp-server](mcp-server.md) (3 rules) — The server's MCP endpoint: how agents' tool calls run and are recorded.
 - [menus](menus.md) (4 rules) — Lists for selecting one value: status, priority, project, milestone, or AI model.
