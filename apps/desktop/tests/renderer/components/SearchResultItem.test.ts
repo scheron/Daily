@@ -58,6 +58,40 @@ describe("SearchResultItem", () => {
     }
   })
 
+  it("merges overlapping lowercase matches without duplicating formatted characters", async () => {
+    const {default: SearchResultItem} = await import("../../../src/renderer/src/ui/overlays/SearchModal/{fragments}/SearchResultItem.vue")
+    const wrapper = mount(SearchResultItem, {
+      props: {query: "\u0307i", result: makeSearchResult({task: makeTask({content: "~~İ~~**İİ**."})})},
+    })
+
+    try {
+      await nextTick()
+      expect(wrapper.get(".markdown-preview-content").element.textContent).toBe("İİİ.")
+      expect(wrapper.findAll(".markdown-search-highlight").map((mark) => mark.element.textContent)).toEqual(["İ", "İİ"])
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it("highlights a contiguous phrase without matching across a fenced block", async () => {
+    const {default: SearchResultItem} = await import("../../../src/renderer/src/ui/overlays/SearchModal/{fragments}/SearchResultItem.vue")
+    const content = "travel\n\n```text\nunrelated\n```\n\ndocs\n\nLater **travel** docs."
+    const wrapper = mount(SearchResultItem, {props: {query: "travel docs", result: makeSearchResult({task: makeTask({content})})}})
+
+    try {
+      await nextTick()
+      expect(
+        wrapper
+          .findAll(".markdown-line")
+          .filter((line) => line.find(".markdown-search-highlight").exists())
+          .map((line) => line.text()),
+      ).toEqual(["Later travel docs."])
+      expect(wrapper.findAll(".markdown-search-highlight").map((mark) => mark.element.textContent)).toEqual(["travel", " docs"])
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
   it("wraps Tab from the last open-task button when its result has a tag", async () => {
     const {default: SearchResultItem} = await import("../../../src/renderer/src/ui/overlays/SearchModal/{fragments}/SearchResultItem.vue")
     const tag = {id: "work", name: "work", branchId: "main", color: "red", createdAt: "", updatedAt: "", deletedAt: null}

@@ -1,75 +1,72 @@
 import {computed, ref, shallowRef, toValue, watch} from "vue"
+import {tryOnScopeDispose, useTimeoutFn} from "@vueuse/core"
 
 import {Storage} from "@/api"
 
-import type {TaskSearchRequest, TaskSearchResult} from "@daily/protocol"
+import type {TaskSearchPage, TaskSearchRequest} from "@daily/protocol"
 import type {MaybeRefOrGetter} from "vue"
 import type {SearchFilters} from "../types"
 
 export function useSearch(filters: MaybeRefOrGetter<SearchFilters | null>) {
-  let currentRequest: AbortController | null = null
-  let revision: string | null = null
+  type SearchSnapshot = {request: TaskSearchRequest; page: TaskSearchPage | null; status: "loading" | "ready" | "error"}
+
+  let disposed = false
 
   const query = ref("")
-  const items = shallowRef<TaskSearchResult[]>([])
-  const total = ref(0)
-  const isSearching = ref(false)
-  const isError = ref(false)
+  const snapshot = shallowRef<SearchSnapshot | null>(null)
 
   const criteria = computed<TaskSearchRequest | null>(() => {
     const committedQuery = query.value.trim()
     const committedFilters = toValue(filters)
     return committedQuery || committedFilters ? {...committedFilters, query: committedQuery} : null
   })
+  const current = computed(() => (snapshot.value?.request === criteria.value ? snapshot.value : null))
+  const hasCriteria = computed(() => criteria.value !== null)
+  const items = computed(() => current.value?.page?.items ?? [])
+  const total = computed(() => current.value?.page?.total ?? 0)
+  const isSearching = computed(() => hasCriteria.value && (!current.value || current.value.status === "loading"))
+  const isError = computed(() => current.value?.status === "error")
 
-  async function search(request: TaskSearchRequest, signal: AbortSignal, offset: number) {
-    isSearching.value = true
-    isError.value = false
+  const {start: debounceSearch, stop: cancelDebounce} = useTimeoutFn(search, 300, {immediate: false})
+
+  async function search(request: TaskSearchRequest, previous: TaskSearchPage | null = null) {
+    if (disposed || request !== criteria.value) return
+    snapshot.value = {request, page: previous, status: "loading"}
     try {
-      const page = await Storage.searchTaskPage({...request, offset, limit: 30, ...(revision !== null && {revision})})
-      if (signal.aborted) return
-      items.value = offset && page.revision === revision ? [...items.value, ...page.items] : page.items
-      total.value = page.total
-      revision = page.revision
+      const page = await Storage.searchTaskPage({
+        ...request,
+        offset: previous?.items.length ?? 0,
+        limit: 30,
+        ...(previous && {revision: previous.revision}),
+      })
+      if (disposed || request !== criteria.value) return
+      const items = previous?.revision === page.revision ? [...previous.items, ...page.items] : page.items
+      snapshot.value = {request, page: {...page, items}, status: "ready"}
     } catch (error) {
-      if (signal.aborted) return
+      if (disposed || request !== criteria.value) return
       console.error("Search failed:", error)
-      isError.value = true
-    } finally {
-      if (!signal.aborted) isSearching.value = false
+      snapshot.value = {request, page: previous, status: "error"}
     }
   }
 
   function loadMore() {
-    if (criteria.value && currentRequest && !isSearching.value && items.value.length < total.value) {
-      void search(criteria.value, currentRequest.signal, items.value.length)
-    }
+    const result = current.value
+    if (result?.page && !isSearching.value && items.value.length < total.value) void search(result.request, result.page)
   }
 
   watch(
     criteria,
-    (request, previous, onCleanup) => {
-      items.value = []
-      total.value = 0
-      isError.value = false
-      isSearching.value = Boolean(request)
-      currentRequest = null
-      revision = null
+    (request, previous) => {
+      cancelDebounce()
       if (!request) return
-
-      const controller = new AbortController()
-      currentRequest = controller
-      onCleanup(() => controller.abort())
-      if (!request.query || request.query === previous?.query) {
-        void search(request, controller.signal, 0)
-        return
-      }
-
-      const timer = setTimeout(() => void search(request, controller.signal, 0), 300)
-      onCleanup(() => clearTimeout(timer))
+      if (request.query && request.query !== previous?.query) debounceSearch(request)
+      else void search(request)
     },
     {flush: "sync", immediate: true},
   )
+  tryOnScopeDispose(() => {
+    disposed = true
+  })
 
-  return {query, items, total, isSearching, isError, hasCriteria: computed(() => criteria.value !== null), loadMore}
+  return {query, items, total, isSearching, isError, hasCriteria, loadMore}
 }

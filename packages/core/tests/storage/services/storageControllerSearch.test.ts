@@ -163,6 +163,59 @@ describe("StorageController — filtered task pages", () => {
     expect(next.items[0].task).toMatchObject({id: first.id, tags: []})
   })
 
+  it("hydrates only the returned page while tracking edits to matching tasks and their tags", async () => {
+    const {db: database, taskModel, tagModel, controller} = makeHarness()
+    db = database
+    const tag = tagModel.createTag({branchId: "main", name: "Travel", color: "red"})
+    const unrelated = tagModel.createTag({branchId: "main", name: "Unrelated", color: "red"})
+    const first = taskModel.createTask(makeTaskInput({content: "Travel plan", orderIndex: 1, tags: [tag.id]}))
+    const second = taskModel.createTask(makeTaskInput({content: "Travel notes", orderIndex: 2}))
+    await controller.searchService.initializeIndex()
+    const prepare = vi.spyOn(db, "prepare")
+
+    const request = {query: "", projectIds: ["main"], limit: 1}
+    const initial = await controller.searchTaskPage(request)
+    expect(initial).toMatchObject({items: [{task: {id: first.id, content: "Travel plan", tags: [{name: "Travel"}]}}], total: 2})
+    expect(prepare.mock.calls.filter(([sql]) => sql.includes("t.content") || sql.includes("AS tags_json"))).toEqual([
+      [expect.stringMatching(/WHERE t\.id = \?/)],
+    ])
+
+    tagModel.updateTag(unrelated.id, {name: "Unused"})
+    const next = await controller.searchTaskPage({...request, offset: 1, revision: initial.revision})
+    expect(next).toMatchObject({items: [{task: {id: second.id}}], revision: initial.revision})
+
+    db.prepare("UPDATE tags SET name = ? WHERE id = ?").run("Renamed", tag.id)
+    const renamed = await controller.searchTaskPage({...request, offset: 1, revision: next.revision})
+    expect(renamed.items[0].task).toMatchObject({id: first.id, tags: [{name: "Renamed"}]})
+    expect(renamed.revision).not.toBe(next.revision)
+
+    db.prepare("UPDATE tasks SET content = ?, updated_at = ? WHERE id = ?").run("Travel info", "2099-01-01T00:00:00.000Z", first.id)
+    const edited = await controller.searchTaskPage({...request, offset: 1, revision: renamed.revision})
+    expect(edited.items[0].task).toMatchObject({id: first.id, content: "Travel info"})
+    expect(edited.revision).not.toBe(renamed.revision)
+  })
+
+  it("restarts paging when an indexed body changes within the same timestamp", async () => {
+    const {db: database, taskModel, controller} = makeHarness()
+    db = database
+    vi.useFakeTimers({toFake: ["Date"]})
+    try {
+      const first = taskModel.createTask(makeTaskInput({content: "Travel plan", orderIndex: 1}))
+      taskModel.createTask(makeTaskInput({orderIndex: 2}))
+      await controller.searchService.initializeIndex()
+      const request = {query: "", projectIds: ["main"], limit: 1}
+      const initial = await controller.searchTaskPage(request)
+
+      await controller.updateTask(first.id, {content: "Travel info"})
+      const next = await controller.searchTaskPage({...request, offset: 1, revision: initial.revision})
+
+      expect(next.revision).not.toBe(initial.revision)
+      expect(next.items[0].task).toMatchObject({id: first.id, content: "Travel info", updatedAt: first.updatedAt})
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it("restarts paging when a result's project is renamed", async () => {
     const {db: database, taskModel, branchModel, controller} = makeHarness()
     db = database

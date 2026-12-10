@@ -133,8 +133,31 @@ export class TaskModel {
     return (this.db.prepare(sql).all(...values) as {id: Task["id"]}[]).map(({id}) => id)
   }
 
-  getSearchResultRows(ids: Task["id"][]): Parameters<typeof rowToTask>[0][] {
-    return this.db.prepare(`${TASK_SELECT} WHERE t.id IN (SELECT value FROM json_each(?)) ORDER BY t.id`).all(JSON.stringify(ids))
+  getSearchFingerprints(ids: Task["id"][]) {
+    const taskIds = JSON.stringify(ids)
+    const tasks = this.db
+      .prepare(
+        `
+        SELECT t.id, t.branch_id, json_array(
+          t.updated_at, t.created_at, t.status, t.minimized, t.priority, t.order_index,
+          t.scheduled_date, t.scheduled_time, t.scheduled_timezone, t.estimated_time, t.spent_time, t.milestone_id,
+          (SELECT json_group_array(tt.tag_id ORDER BY tt.tag_id) FROM task_tags tt WHERE tt.task_id = t.id)
+        ) AS fingerprint
+        FROM tasks t WHERE t.id IN (SELECT value FROM json_each(?)) ORDER BY t.id
+      `,
+      )
+      .all<{id: Task["id"]; branch_id: Branch["id"] | null; fingerprint: string}>(taskIds)
+    const tags = this.db
+      .prepare(
+        `
+        SELECT json_array(id, updated_at, name, color, branch_id, created_at) AS fingerprint
+        FROM tags WHERE deleted_at IS NULL AND id IN (
+          SELECT tag_id FROM task_tags WHERE task_id IN (SELECT value FROM json_each(?))
+        ) ORDER BY id
+      `,
+      )
+      .all<{fingerprint: string}>(taskIds)
+    return {tasks, tags}
   }
 
   getTask(id: Task["id"]): Task | null {

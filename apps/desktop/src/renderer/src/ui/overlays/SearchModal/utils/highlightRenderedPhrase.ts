@@ -4,19 +4,30 @@ import {appendHighlightedText} from "@/utils/markdown/appendHighlightedText"
 import type {MarkdownOffsetRange} from "@/utils/markdown/appendHighlightedText"
 
 export function highlightRenderedPhrase(root: HTMLElement, phrase: string) {
-  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT)
+  const skipped = "button, .markdown-code-block, .markdown-raw-code-block, .markdown-divider, .markdown-image"
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT, (node) =>
+    node.parentElement?.closest(skipped) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
+  )
+  const pattern = new RegExp(phrase.replace(REGEXP_METACHARACTER_REGEX, "\\$&").replaceAll(" ", "\\s+"), "gu")
   const parts: {node: Text; start: number}[] = []
   let text = ""
   for (let current = walker.nextNode(); current; current = walker.nextNode()) {
     if (current instanceof Element) {
-      if (current.matches(".markdown-line, th, td, br, .markdown-code-block, .markdown-raw-code-block")) text += " "
-    } else if (current instanceof Text && !current.parentElement?.closest("button, .markdown-code-block, .markdown-raw-code-block")) {
+      if (current.matches(skipped)) {
+        highlightSpan(text, parts, pattern)
+        parts.length = 0
+        text = ""
+      } else if (current.matches(".markdown-line, th, td, br")) text += " "
+    } else if (current instanceof Text) {
       if (!current.parentElement?.closest(".markdown-search-highlight")) parts.push({node: current, start: text.length})
       text += current.data
     }
   }
+  highlightSpan(text, parts, pattern)
+}
 
-  const pattern = new RegExp(phrase.replace(REGEXP_METACHARACTER_REGEX, "\\$&").replaceAll(" ", "\\s+"), "gu")
+function highlightSpan(text: string, parts: readonly {node: Text; start: number}[], pattern: RegExp) {
+  if (!parts.length) return
   const lowercaseText = text.toLowerCase()
   const offsets: MarkdownOffsetRange[] = []
   // A lowercase character can span more UTF-16 units than the original (İ → i + combining dot).
@@ -29,11 +40,16 @@ export function highlightRenderedPhrase(root: HTMLElement, phrase: string) {
       start = end
     }
   }
-  const hits = Array.from(lowercaseText.matchAll(pattern), (match) => {
+  const hits: MarkdownOffsetRange[] = []
+  for (const match of lowercaseText.matchAll(pattern)) {
     const start = match.index
     const end = start + match[0].length
-    return [offsets[start]?.[0] ?? start, offsets[end - 1]?.[1] ?? end]
-  })
+    const from = offsets[start]?.[0] ?? start
+    const to = offsets[end - 1]?.[1] ?? end
+    const previous = hits.at(-1)
+    if (previous && from < previous[1]) previous[1] = Math.max(previous[1], to)
+    else hits.push([from, to])
+  }
 
   let firstHit = 0
   for (const {node, start} of parts) {

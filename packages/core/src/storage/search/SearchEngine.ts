@@ -64,6 +64,13 @@ export class SearchEngine {
           matchCount++
           if (options?.includeMatches !== false) indices.push([index, index + rawLowerQuery.length - 1])
         }
+        if (indices.length && lowerContent.length !== task.content.length) {
+          const offsets = getLowercaseOffsets(task.content)
+          for (const range of indices) {
+            range[0] = offsets[range[0]]
+            range[1] = offsets[range[1]]
+          }
+        }
         const positionScore = (rawExactIndex / Math.max(task.content.length, 1)) * 100
         const matchCountScore = 10 / matchCount
         const score = positionScore + matchCountScore
@@ -141,4 +148,15 @@ export class SearchEngine {
 
     return bestIndex === -1 ? null : {index: bestIndex, distance: bestDistance}
   }
+}
+
+function getLowercaseOffsets(content: string) {
+  const offsets: number[] = []
+  let start = 0
+  for (const char of content) {
+    const width = char.toLowerCase().length
+    for (let index = 0; index < width; index++) offsets.push(start + Math.min(index, char.length - 1))
+    start += char.length
+  }
+  return offsets
 }

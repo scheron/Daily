@@ -1,10 +1,11 @@
-import {effectScope} from "vue"
+import {effectScope, shallowRef} from "vue"
 import {expect, it, vi} from "vitest"
 
 import {useSearch} from "@/ui/overlays/SearchModal/composables/useSearch"
 import {mockBridgeIPC} from "../../helpers/bridgeIPC"
 import {makeTask} from "../../helpers/taskFixtures"
 
+import type {SearchFilters} from "@/ui/overlays/SearchModal/types"
 import type {TaskSearchPage, TaskSearchRequest, TaskSearchResult} from "@daily/protocol"
 
 it("replaces an obsolete page when a new task moves the offset", async () => {
@@ -93,6 +94,88 @@ it("retains a filter when the query is cleared and ignores results from the pend
     await vi.advanceTimersByTimeAsync(0)
     expect(search.items.value).toEqual([first, last])
     expect(search.total.value).toBe(2)
+  } finally {
+    scope.stop()
+    vi.useRealTimers()
+  }
+})
+
+it("ignores a reply during the next query's debounce", async () => {
+  vi.useFakeTimers()
+  const scope = effectScope()
+  try {
+    const pending = Promise.withResolvers<TaskSearchPage>()
+    const old = {task: makeTask({id: "old"}), branch: null, score: 0}
+    const current = {task: makeTask({id: "current"}), branch: null, score: 0}
+    mockBridgeIPC({
+      async "search:page"({query}: TaskSearchRequest) {
+        return query === "old" ? pending.promise : {items: [current], total: 1, revision: "current"}
+      },
+    })
+    const search = scope.run(() => useSearch(null))!
+
+    search.query.value = "old"
+    await vi.advanceTimersByTimeAsync(300)
+    search.query.value = "current"
+    pending.resolve({items: [old], total: 1, revision: "old"})
+    await vi.advanceTimersByTimeAsync(100)
+
+    expect(search.items.value).toEqual([])
+    expect(search.total.value).toBe(0)
+    expect(search.isSearching.value).toBe(true)
+
+    await vi.advanceTimersByTimeAsync(200)
+    expect(search.items.value).toEqual([current])
+    expect(search.isSearching.value).toBe(false)
+  } finally {
+    scope.stop()
+    vi.useRealTimers()
+  }
+})
+
+it("applies a filter edit immediately and cancels the pending text timer", async () => {
+  vi.useFakeTimers()
+  const scope = effectScope()
+  try {
+    const filters = shallowRef<SearchFilters | null>(null)
+    const filtered = {task: makeTask({status: "done"}), branch: null, score: 0}
+    const request = vi.fn(async ({statuses}: TaskSearchRequest) => ({
+      items: statuses?.includes("done") ? [filtered] : [],
+      total: 1,
+      revision: "current",
+    }))
+    mockBridgeIPC({"search:page": request})
+    const search = scope.run(() => useSearch(filters))!
+
+    search.query.value = "task"
+    await vi.advanceTimersByTimeAsync(100)
+    filters.value = {statuses: ["done"]}
+    await vi.advanceTimersByTimeAsync(0)
+    expect(search.items.value).toEqual([filtered])
+
+    await vi.advanceTimersByTimeAsync(300)
+    expect(request).toHaveBeenCalledTimes(1)
+    expect(search.items.value).toEqual([filtered])
+  } finally {
+    scope.stop()
+    vi.useRealTimers()
+  }
+})
+
+it("ignores a response after the search scope is disposed", async () => {
+  vi.useFakeTimers()
+  const scope = effectScope()
+  try {
+    const pending = Promise.withResolvers<TaskSearchPage>()
+    mockBridgeIPC({"search:page": () => pending.promise})
+    const search = scope.run(() => useSearch({statuses: ["done"]}))!
+    scope.stop()
+
+    pending.resolve({items: [{task: makeTask({status: "done"}), branch: null, score: 0}], total: 1, revision: "late"})
+    await vi.advanceTimersByTimeAsync(0)
+
+    expect(search.items.value).toEqual([])
+    expect(search.total.value).toBe(0)
   } finally {
     scope.stop()
     vi.useRealTimers()

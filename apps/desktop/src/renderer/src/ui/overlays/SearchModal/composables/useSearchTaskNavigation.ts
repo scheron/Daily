@@ -22,21 +22,17 @@ export function useSearchTaskNavigation() {
   const {open: confirmLeaveIfDirty} = useConfirmUnsavedModal()
 
   async function prepareNavigation(result: TaskSearchResult): Promise<"board" | "editor" | null> {
-    const task = await Storage.getTask(result.task.id)
-    if (!task || task.deletedAt) {
-      toasts.error("Task is no longer available")
-      return null
-    }
-
-    if (result.branch?.id === task.branchId && result.branch.deletedAt) {
-      toasts.error("Task belongs to a deleted project")
-      return null
-    }
+    let task = await readAvailableTask(result)
+    if (!task) return null
 
     if (!task.scheduled) {
       if (taskEditorStore.editingTaskId === task.id) return "editor"
       if (!(await confirmLeaveIfDirty())) return null
-    } else {
+      task = await readAvailableTask(result)
+      if (!task) return null
+    }
+
+    if (task.scheduled) {
       filterStore.setFrame("day")
       uiStore.setCalendarDockTab("days")
     }
@@ -57,6 +53,20 @@ export function useSearchTaskNavigation() {
     }
     tasksStore.setActiveDay(task.scheduled.date)
     return "board"
+  }
+
+  async function readAvailableTask(result: TaskSearchResult) {
+    const task = await Storage.getTask(result.task.id)
+    if (!task || task.deletedAt) {
+      toasts.error("Task is no longer available")
+      return null
+    }
+
+    if (result.branch?.id === task.branchId && result.branch.deletedAt) {
+      toasts.error("Task belongs to a deleted project")
+      return null
+    }
+    return task
   }
 
   return {prepareNavigation}

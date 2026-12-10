@@ -150,3 +150,35 @@ it("does not navigate when a result's task has since been deleted", async () => 
     disposePinia(pinia)
   }
 })
+
+it.each([
+  {change: "scheduled", destination: "board", date: "2026-12-17"},
+  {change: "deleted", destination: null, date: null},
+])("uses the current task after confirmation if it was $change while the prompt was open", async ({destination, date}) => {
+  const task = makeTask({scheduled: null})
+  const current = date ? {...task, scheduled: {date, time: "", timezone: "UTC"}} : {...task, deletedAt: "2026-12-17T00:00:00Z"}
+  const getTask = vi.fn().mockResolvedValueOnce(task).mockResolvedValue(current)
+  mockBridgeIPC({"tasks:get-one": getTask})
+  const pinia = createPinia()
+  setActivePinia(pinia)
+
+  try {
+    await useSettingsStore().revalidate()
+    const editor = vi.spyOn(useTaskEditorStore(), "open").mockResolvedValue()
+    const uiStore = useUiStore()
+    uiStore.setFrame("milestone")
+    const decision = Promise.withResolvers<boolean>()
+    confirm.mockClear().mockReturnValueOnce(decision.promise)
+
+    const navigation = useSearchTaskNavigation().prepareNavigation({task, branch: null, score: 0})
+    await vi.waitFor(() => expect(confirm).toHaveBeenCalledTimes(1))
+    decision.resolve(true)
+
+    await expect(navigation).resolves.toBe(destination)
+    expect(editor).not.toHaveBeenCalled()
+    if (date) expect(useTasksStore().activeDay).toBe(date)
+    expect(uiStore.frame).toBe(date ? "day" : "milestone")
+  } finally {
+    disposePinia(pinia)
+  }
+})

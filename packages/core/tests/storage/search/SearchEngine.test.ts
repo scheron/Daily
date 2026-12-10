@@ -64,6 +64,20 @@ describe("SearchEngine", () => {
     expect(engine.search("HELLO")).toHaveLength(1)
   })
 
+  it("returns original UTF-16 offsets when lowercase expands a character", () => {
+    const content = "İ • travel docs."
+    engine.buildIndex([makeSearchTask({content})])
+
+    const [
+      {
+        matches: [{indices}],
+      },
+    ] = engine.search("travel docs")
+    expect(indices).toEqual([[4, 14]])
+    expect(indices.map(([start, end]) => content.slice(start, end + 1))).toEqual(["travel docs"])
+    expect(engine.search("İ")[0].matches[0].indices).toEqual([[0, 0]])
+  })
+
   it("preserves overlapping exact highlights and ranking scores", () => {
     engine.buildIndex([makeSearchTask({content: "aAaA"})])
 
