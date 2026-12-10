@@ -46,18 +46,18 @@ export function useSearchFilters() {
     const {projectIds, milestoneIds, tagNames, statuses, plannedDate} = selection.value
     if (!projectIds.length && !milestoneIds.length && !tagNames.length && !statuses.length && plannedDate.kind === "any") return null
 
-    const tagIds = tagNames.length ? scopedTags.value.filter((tag) => tagNames.includes(tag.name)).map((tag) => tag.id) : []
+    const tagIds = new Set(tagNames.length ? scopedTags.value.filter((tag) => tagNames.includes(tag.name)).map((tag) => tag.id) : [])
     if (
       previous?.projectIds === projectIds &&
       previous.milestoneIds === milestoneIds &&
       previous.statuses === statuses &&
       previous.plannedDate === plannedDate &&
-      previous.tagIds?.length === tagIds.length &&
-      tagIds.every((id, index) => id === previous.tagIds?.[index])
+      previous.tagIds?.length === tagIds.size &&
+      previous.tagIds.every((id) => tagIds.has(id))
     ) {
       return previous
     }
-    return {projectIds, milestoneIds, tagIds, statuses, plannedDate}
+    return {projectIds, milestoneIds, tagIds: [...tagIds], statuses, plannedDate}
   })
 
   function inScope(projectId: Branch["id"]) {

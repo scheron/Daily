@@ -7,12 +7,50 @@ import {useMilestonesStore} from "@/stores/milestones"
 import {useStorageChangesStore} from "@/stores/storage-changes"
 import {useTagsStore} from "@/stores/tags"
 import {useTasksStore} from "@/stores/tasks"
+import {useSearch} from "@/ui/overlays/SearchModal/composables/useSearch"
 import {useSearchFilters} from "@/ui/overlays/SearchModal/composables/useSearchFilters"
 import {mockBridgeIPC} from "../../helpers/bridgeIPC"
 import {makeTask} from "../../helpers/taskFixtures"
 
 import type {Changeset} from "@daily/core"
-import type {Branch, Milestone, Tag} from "@daily/protocol"
+import type {Branch, Milestone, Tag, TaskSearchRequest} from "@daily/protocol"
+
+it("keeps all 60 results for #zebra and #école when an unrelated tag update reorders the store", async () => {
+  vi.useFakeTimers()
+  const results = Array.from({length: 60}, (_, index) => ({task: makeTask({id: `task-${index}`}), branch: null, score: 0}))
+  const subscribe = vi.fn<(callback: (changeset: Changeset) => void) => void>()
+  const request = vi.fn(async ({offset = 0, limit = 30, tagIds}: TaskSearchRequest) => ({
+    items: tagIds?.includes("zebra") && tagIds.includes("ecole") ? results.slice(offset, offset + limit) : [],
+    total: results.length,
+    revision: "unchanged",
+  }))
+  mockBridgeIPC({"search:page": request, "storage:on-changed": subscribe})
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  const scope = effectScope()
+  try {
+    const store = useTagsStore()
+    store.tags = [makeTag("zebra", "a", "zebra"), makeTag("ecole", "a", "école")]
+    const controls = scope.run(useSearchFilters)!
+    const search = scope.run(() => useSearch(controls.filters))!
+    controls.toggleTag("zebra")
+    controls.toggleTag("école")
+    await vi.advanceTimersByTimeAsync(0)
+    search.loadMore()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(search.items.value).toEqual(results)
+
+    const [[broadcast]] = subscribe.mock.calls
+    broadcast({tags: {upserted: [makeTag("unrelated", "a", "unrelated")]}})
+    await vi.advanceTimersByTimeAsync(0)
+    expect(store.tags.map(({id}) => id)).toEqual(["ecole", "unrelated", "zebra"])
+    expect(search.items.value).toEqual(results)
+  } finally {
+    scope.stop()
+    disposePinia(pinia)
+    vi.useRealTimers()
+  }
+})
 
 it.each(["project", "milestone"])("clears a deleted %s from the request without resetting the other filters", async (kind) => {
   mockBridgeIPC()

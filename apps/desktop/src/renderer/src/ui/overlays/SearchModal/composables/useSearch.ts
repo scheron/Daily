@@ -9,7 +9,8 @@ import type {MaybeRefOrGetter} from "vue"
 import type {SearchFilters} from "../types"
 
 export function useSearch(filters: MaybeRefOrGetter<SearchFilters | null>) {
-  type SearchSnapshot = {request: TaskSearchRequest; page: TaskSearchPage | null; status: "loading" | "ready" | "error"}
+  type RequestState = symbol | "error" | null
+  type SearchSnapshot = {request: TaskSearchRequest; page: TaskSearchPage | null; pageRequest: RequestState; refreshRequest: RequestState}
 
   let disposed = false
 
@@ -27,16 +28,21 @@ export function useSearch(filters: MaybeRefOrGetter<SearchFilters | null>) {
   const hasCriteria = computed(() => criteria.value !== null)
   const items = computed(() => current.value?.page?.items ?? [])
   const total = computed(() => current.value?.page?.total ?? 0)
-  const isSearching = computed(() => hasCriteria.value && (!current.value || current.value.status === "loading"))
-  const isError = computed(() => current.value?.status === "error")
+  const isSearching = computed(
+    () => hasCriteria.value && (!current.value || typeof current.value.pageRequest === "symbol" || typeof current.value.refreshRequest === "symbol"),
+  )
+  const hasPageError = computed(() => current.value?.pageRequest === "error")
+  const hasRefreshError = computed(() => current.value?.refreshRequest === "error")
 
   const {start: debounceSearch, stop: cancelDebounce, isPending: isDebouncing} = useTimeoutFn(search, 300, {immediate: false})
 
   async function search(request: TaskSearchRequest, mode: "start" | "refresh" | "more" = "start") {
     if (disposed || request !== criteria.value) return
-    const previous = mode === "start" ? null : (current.value?.page ?? null)
-    const pending: SearchSnapshot = {request, page: previous, status: "loading"}
-    snapshot.value = pending
+    const result = current.value ?? {request, page: null, pageRequest: null, refreshRequest: null}
+    const previous = result.page
+    const slot = mode === "refresh" ? "refreshRequest" : "pageRequest"
+    const pending = Symbol()
+    snapshot.value = {...result, [slot]: pending}
     try {
       const page = await Storage.searchTaskPage({
         ...request,
@@ -44,22 +50,32 @@ export function useSearch(filters: MaybeRefOrGetter<SearchFilters | null>) {
         limit: 30,
         ...(previous && {revision: previous.revision}),
       })
-      if (disposed || request !== criteria.value || snapshot.value !== pending) return
-      let nextPage = page
-      if (previous?.revision === page.revision) {
-        nextPage = mode === "more" ? {...page, items: [...previous.items, ...page.items]} : previous
+      const active = current.value
+      if (disposed || active?.[slot] !== pending) return
+
+      if (mode === "refresh") {
+        snapshot.value =
+          active.page?.revision === page.revision ? {...active, refreshRequest: null} : {...active, page, pageRequest: null, refreshRequest: null}
+      } else {
+        const nextPage = mode === "more" && previous?.revision === page.revision ? {...page, items: [...previous.items, ...page.items]} : page
+        snapshot.value = {...active, page: nextPage, pageRequest: null}
       }
-      snapshot.value = {request, page: nextPage, status: "ready"}
     } catch (error) {
-      if (disposed || request !== criteria.value || snapshot.value !== pending) return
+      const active = current.value
+      if (disposed || active?.[slot] !== pending) return
       console.error("Search failed:", error)
-      snapshot.value = {request, page: previous, status: "error"}
+      snapshot.value = {...active, [slot]: "error"}
     }
   }
 
   function loadMore() {
     const result = current.value
     if (result?.page && !isSearching.value && items.value.length < total.value) void search(result.request, "more")
+  }
+
+  function retryRefresh() {
+    const result = current.value
+    if (result?.refreshRequest === "error") void search(result.request, "refresh")
   }
 
   watch(
@@ -74,12 +90,12 @@ export function useSearch(filters: MaybeRefOrGetter<SearchFilters | null>) {
   )
   const {off} = storageChanges.onStorageDataChanged(({tasks, branches, milestones, tags}) => {
     const result = current.value
-    if (result && !isDebouncing.value && (tasks || branches || milestones || tags)) void search(result.request, "refresh")
+    if (result && !isDebouncing.value && (tasks || branches || milestones || tags)) void search(result.request, result.page ? "refresh" : "start")
   })
   tryOnScopeDispose(() => {
     disposed = true
     off()
   })
 
-  return {query, items, total, isSearching, isError, hasCriteria, loadMore}
+  return {query, items, total, isSearching, hasPageError, hasRefreshError, hasCriteria, loadMore, retryRefresh}
 }

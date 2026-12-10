@@ -20,7 +20,7 @@ beforeEach(() => {
 
 afterEach(() => disposePinia(pinia))
 
-it("keeps loaded pages visible through an unrelated refresh and resumes at the next offset", async () => {
+it.each(["refresh", "page"])("finishes one Load more action when the unchanged %s resolves first", async (firstResponse) => {
   vi.useFakeTimers()
   const scope = effectScope()
   try {
@@ -30,6 +30,7 @@ it("keeps loaded pages visible through an unrelated refresh and resumes at the n
       score: 0,
     }))
     const refresh = Promise.withResolvers<TaskSearchPage>()
+    const lastPage = Promise.withResolvers<TaskSearchPage>()
     const subscribe = vi.fn<(callback: (changeset: Changeset) => void) => void>()
     const firstPage = {items: results.slice(0, 30), total: 61, revision: "unchanged"}
     const request = vi.fn(
@@ -48,20 +49,26 @@ it("keeps loaded pages visible through an unrelated refresh and resumes at the n
     const loaded = results.slice(0, 60)
     expect(search.items.value).toEqual(loaded)
 
-    request.mockImplementationOnce(() => refresh.promise)
+    request.mockImplementationOnce(() => lastPage.promise).mockImplementationOnce(() => refresh.promise)
+    search.loadMore()
     broadcast({tasks: {removed: ["outside"]}})
     expect(search.isSearching.value).toBe(true)
     expect(search.items.value).toEqual(loaded)
     expect(search.total.value).toBe(61)
 
-    refresh.resolve(firstPage)
+    const last = {...firstPage, items: results.slice(60)}
+    if (firstResponse === "refresh") refresh.resolve(firstPage)
+    else lastPage.resolve(last)
     await vi.advanceTimersByTimeAsync(0)
-    expect(search.items.value).toEqual(loaded)
-    expect(search.isSearching.value).toBe(false)
+    expect(search.items.value).toEqual(firstResponse === "refresh" ? loaded : results)
+    expect(search.isSearching.value).toBe(true)
 
-    search.loadMore()
+    if (firstResponse === "refresh") lastPage.resolve(last)
+    else refresh.resolve(firstPage)
     await vi.advanceTimersByTimeAsync(0)
     expect(search.items.value).toEqual(results)
+    expect(search.isSearching.value).toBe(false)
+    expect(request.mock.calls.slice(2).map(([{offset}]) => offset)).toEqual([60, 0])
   } finally {
     scope.stop()
     vi.useRealTimers()

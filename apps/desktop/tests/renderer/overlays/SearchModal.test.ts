@@ -7,10 +7,12 @@ import {getToday} from "@daily/std"
 
 import ModalProvider from "@/ui/overlays/ModalProvider/ModalProvider.vue"
 import {useSearchModal} from "@/ui/overlays/SearchModal"
-import {DOMWrapper, mount} from "@vue/test-utils"
+import {DOMWrapper, flushPromises, mount} from "@vue/test-utils"
 import {mockBridgeIPC} from "../../helpers/bridgeIPC"
+import {makeTask} from "../../helpers/taskFixtures"
 
-import type {TaskSearchRequest} from "@daily/protocol"
+import type {Changeset} from "@daily/core"
+import type {TaskSearchPage, TaskSearchRequest} from "@daily/protocol"
 
 it.each(["Escape in calendar", "Escape on body", "backdrop"])(
   "discards a date draft on %s without closing search or changing the applied filter",
@@ -21,15 +23,7 @@ it.each(["Escape in calendar", "Escape on body", "backdrop"])(
     })
     mockBridgeIPC({"search:page": search})
     const pinia = createPinia()
-    const wrapper = mount(
-      defineComponent({
-        setup() {
-          const {toggle} = useSearchModal()
-          return () => [h("button", {onClick: toggle}, "Open search"), h(ModalProvider)]
-        },
-      }),
-      {attachTo: document.body, global: {plugins: [pinia], directives: {tooltip: {}}}},
-    )
+    const wrapper = mountSearch(pinia)
 
     try {
       await wrapper.get("button").trigger("click")
@@ -78,3 +72,79 @@ it.each(["Escape in calendar", "Escape on body", "backdrop"])(
     }
   },
 )
+
+it("retries a failed refresh after the last page without clearing filters or results", async () => {
+  const results = Array.from({length: 31}, (_, index) => ({
+    task: makeTask({id: `task-${index}`, content: `Result ${index + 1}`, scheduled: null, status: "backlog"}),
+    branch: null,
+    score: 0,
+  }))
+  const request = vi.fn(
+    async ({offset = 0, limit = 30}: TaskSearchRequest): Promise<TaskSearchPage> => ({
+      items: results.slice(offset, offset + limit),
+      total: results.length,
+      revision: "unchanged",
+    }),
+  )
+  const subscribe = vi.fn<(callback: (changeset: Changeset) => void) => void>()
+  mockBridgeIPC({"search:page": request, "storage:on-changed": subscribe})
+  const pinia = createPinia()
+  const wrapper = mountSearch(pinia)
+  const consoleError = vi.spyOn(console, "error").mockImplementation(() => {})
+  try {
+    await wrapper.get("button").trigger("click")
+    const dialog = new DOMWrapper(document.body).get('[role="dialog"][aria-label="Search tasks"]')
+    await dialog.get('button[aria-expanded="false"]').trigger("click")
+    const undated = dialog.findAll("button").find((button) => button.text() === "Undated")!
+    await undated.trigger("click")
+    await flushPromises()
+    await dialog
+      .findAll("button")
+      .find((button) => button.text() === "Load more")!
+      .trigger("click")
+    await flushPromises()
+    const visibleResults = dialog.findAll("article").map((article) => article.text())
+    expect(visibleResults).toHaveLength(31)
+    expect(dialog.text()).not.toContain("Load more")
+
+    request.mockRejectedValueOnce(new Error("Refresh failed"))
+    const [[broadcast]] = subscribe.mock.calls
+    broadcast({tasks: {removed: ["outside"]}})
+    await flushPromises()
+    expect(dialog.text()).toContain("Couldn’t refresh results")
+    expect(dialog.text()).not.toContain("Couldn’t load more results")
+    expect(dialog.text()).toContain("31 tasks")
+    expect(dialog.findAll("article").map((article) => article.text())).toEqual(visibleResults)
+
+    const retry = Promise.withResolvers<TaskSearchPage>()
+    request.mockImplementationOnce(() => retry.promise)
+    await dialog
+      .findAll("button")
+      .find((button) => button.text() === "Retry")!
+      .trigger("click")
+    expect(request).toHaveBeenLastCalledWith(expect.objectContaining({plannedDate: {kind: "undated"}, offset: 0, revision: "unchanged"}))
+    expect(dialog.findAll("article").map((article) => article.text())).toEqual(visibleResults)
+
+    retry.resolve({items: results.slice(0, 30), total: results.length, revision: "unchanged"})
+    await flushPromises()
+    expect(dialog.text()).not.toContain("Couldn’t refresh results")
+    expect(dialog.findAll("article").map((article) => article.text())).toEqual(visibleResults)
+    expect(undated.attributes("aria-pressed")).toBe("true")
+  } finally {
+    wrapper.unmount()
+    disposePinia(pinia)
+    consoleError.mockRestore()
+  }
+})
+
+function mountSearch(pinia: ReturnType<typeof createPinia>) {
+  return mount(
+    defineComponent({
+      setup() {
+        const {toggle} = useSearchModal()
+        return () => [h("button", {onClick: toggle}, "Open search"), h(ModalProvider)]
+      },
+    }),
+    {attachTo: document.body, global: {plugins: [pinia], directives: {tooltip: {}}}},
+  )
+}

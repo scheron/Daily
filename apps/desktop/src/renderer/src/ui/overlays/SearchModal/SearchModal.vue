@@ -44,7 +44,7 @@ const datePickerRef = useTemplateRef("datePicker")
 
 const {selection, filters, projects, milestones, tags, days, plannedDate, toggleProject, toggleMilestone, toggleTag, toggleStatus, resetFilters} =
   useSearchFilters()
-const {query, items, total, isSearching, isError, hasCriteria, loadMore} = useSearch(filters)
+const {query, items, total, isSearching, hasPageError, hasRefreshError, hasCriteria, loadMore, retryRefresh} = useSearch(filters)
 const {prepareNavigation} = useSearchTaskNavigation()
 const {revealTask} = useTaskColumns()
 
@@ -71,7 +71,7 @@ const statusSummary = computed(() =>
   ),
 )
 const resultCount = computed(() => {
-  if (!hasCriteria.value || isError.value || (isSearching.value && !items.value.length)) return ""
+  if (!hasCriteria.value || hasPageError.value || (isSearching.value && !items.value.length)) return ""
   return total.value === 1 ? "1 task" : `${total.value.toLocaleString()} tasks`
 })
 const today = getToday()
@@ -230,6 +230,10 @@ useEventListener(window, "keydown", onKeydown, {capture: true})
           <h2 class="text-sm font-semibold">Results</h2>
           <span class="text-base-content/70 text-xs tabular-nums" aria-live="polite">{{ resultCount }}</span>
         </header>
+        <div v-if="hasRefreshError" class="border-base-300 flex shrink-0 items-center justify-between gap-2 border-b px-4 py-2">
+          <p class="text-error text-xs" role="status">Couldn’t refresh results.</p>
+          <BaseButton type="button" variant="secondary" size="sm" @click="retryRefresh">Retry</BaseButton>
+        </div>
         <div :aria-busy="isSearching" class="flex min-h-0 flex-1 flex-col overflow-y-auto px-4 py-3">
           <template v-if="items.length">
             <div class="grid min-w-0 gap-2">
@@ -242,7 +246,7 @@ useEventListener(window, "keydown", onKeydown, {capture: true})
                 @open="navigateToTask(result)"
               />
             </div>
-            <p v-if="isError" class="text-error mt-3 text-center text-xs">Couldn’t load more results. Try again.</p>
+            <p v-if="hasPageError" class="text-error mt-3 text-center text-xs">Couldn’t load more results. Try again.</p>
             <BaseButton
               v-if="items.length < total"
               class="mt-3 self-center"
@@ -259,7 +263,7 @@ useEventListener(window, "keydown", onKeydown, {capture: true})
           <div v-else class="m-auto flex max-w-60 flex-col items-center gap-1.5 p-3 text-center">
             <BaseIcon v-if="isSearching" name="spinner" class="text-base-content/65 size-6 animate-spin" />
             <p v-if="isSearching" class="text-base-content/70 text-sm" role="status">Searching…</p>
-            <template v-else-if="isError">
+            <template v-else-if="hasPageError">
               <BaseIcon name="alert-circle" class="text-error mb-1 size-8" />
               <p class="text-sm font-semibold">Couldn’t search tasks</p>
               <p class="text-base-content/70 text-xs">Change the search text or a filter to try again.</p>
