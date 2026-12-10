@@ -116,7 +116,7 @@ watch(nestedTarget, async (target, previous) => {
             type="button"
             :aria-expanded="!collapsedDays.has(group.day)"
             :aria-controls="`activity-entries-${group.day}`"
-            class="focus-visible-accent hover:bg-base-content/5 flex min-h-6 w-full cursor-pointer items-center justify-between gap-2 rounded text-left outline-none"
+            class="hover:bg-base-300/80 hover:text-base-content focus-visible:bg-base-300/80 focus-visible:text-base-content flex min-h-6 w-full cursor-pointer items-center justify-between gap-2 rounded px-2 text-left outline-hidden"
             @click="toggleDay(group.day)"
           >
             <span>{{ toActivityDateLabel(group.day, today) }}</span>
