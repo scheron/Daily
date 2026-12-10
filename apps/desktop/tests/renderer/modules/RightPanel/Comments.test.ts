@@ -117,6 +117,33 @@ describe("Activity", () => {
     ])
   })
 
+  it("hides and restores one day's comments and history without affecting another day", async () => {
+    await setup([makeComment("latest", "2026-01-02T10:00:00.000Z"), makeComment("earlier", "2026-01-01T10:00:00.000Z")], {
+      history: [{id: "e1", taskId: "task-1", type: "created", createdAt: "2026-01-02T09:00:00.000Z"}],
+    })
+
+    function visibleEntries() {
+      return wrapper
+        .findAll(".comment-markdown, .history-row")
+        .filter((row) => row.isVisible())
+        .map((row) => row.text())
+    }
+
+    const day = wrapper.get("h3 button")
+    const bothDays = [expect.stringContaining("comment latest"), expect.stringContaining("Created"), expect.stringContaining("comment earlier")]
+
+    expect(day.attributes("aria-expanded")).toBe("true")
+    expect(visibleEntries()).toEqual(bothDays)
+
+    await day.trigger("click")
+    expect(day.attributes("aria-expanded")).toBe("false")
+    expect(visibleEntries()).toEqual([expect.stringContaining("comment earlier")])
+
+    await day.trigger("click")
+    expect(day.attributes("aria-expanded")).toBe("true")
+    expect(visibleEntries()).toEqual(bothDays)
+  })
+
   it("reverses days and entries while keeping the comments filter independent", async () => {
     await setup(
       [
