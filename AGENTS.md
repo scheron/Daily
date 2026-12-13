@@ -1,81 +1,92 @@
-# AGENTS.md
+# Daily
 
-**Daily** ships as a pnpm workspace of six packages: the app (`apps/desktop`), the sync server (`apps/server`), and four Electron-free shared packages (`packages/core`, `packages/protocol`, `packages/std`, `packages/tools`). The app is a local-first macOS task manager — Electron main + Vue 3 renderer, built on `packages/core`'s storage core (`packages/core/src/storage/createStorageCore.ts`). SQLite is the source of truth; sync is optional and uses one provider at a time (iCloud or a self-hosted server), with Last-Write-Wins. `packages/tools` holds the one tool set agents (over MCP) and the Daily Assistant both run, over `packages/core`'s `WorkStorage`.
+Daily is a local-first macOS task manager. SQLite holds the app's data. Optional sync uses one provider at a time (iCloud or a self-hosted Daily server) and resolves conflicts with last-write-wins.
 
-## Commands
+Use English for code, documentation and UI text. See [CONTEXT.md](./CONTEXT.md) for product terminology, [product specs](./docs/spec/README.md) for behavior and [architecture decisions](./docs/adr/) for rationale.
+
+## Development
+
+Run commands from the workspace root. Desktop development targets Apple silicon Macs. Use Node.js 24 or later and the pnpm version pinned in `package.json`. Packaging the app also requires `swiftc`.
 
 ```bash
-pnpm dev                              # dev server, hot reload
-pnpm --filter @daily/desktop build    # package macOS .dmg
-pnpm --filter @daily/server build     # bundle the sync server
-node scripts/release.js --status      # what each artifact has pending since its own tag
-node scripts/release.js               # survey both, then ask which to release
-node scripts/release.js app           # release the app (--dry-run supported)
-node scripts/release.js server        # release the server (--dry-run supported)
-pnpm typecheck:all       # every package — run before committing
-pnpm lint                # ESLint check
-pnpm lint:fix            # apply ESLint fixes
-pnpm test                # full vitest suite (Electron runtime via evitest)
-pnpm check:all           # lint + typecheck:all + circular + test
+pnpm install                  # Install dependencies and rebuild native modules for Electron
+pnpm dev                      # Open the Electron app with hot reload
+pnpm lint                     # Check ESLint rules
+pnpm lint:fix                 # Apply ESLint fixes
+pnpm typecheck:all            # Check all packages before committing
+pnpm test                     # Run Vitest under Electron
+pnpm check:all                # Lint, typecheck, detect circular imports and run tests
 ```
 
-## Environment
+Run an individual test file through the same Electron runtime.
 
-**Build.** `pnpm --filter @daily/desktop build` — packages the macOS `.dmg`. `pnpm --filter @daily/server build` — bundles the sync server.
-**Typecheck.** `pnpm typecheck:all`
-**Lint.** `pnpm lint` (check) or `pnpm lint:fix` (apply fixes)
-**Tests.** `pnpm test` — vitest under the Electron runtime.
-**Single test file.** `pnpm evitest run packages/core/tests/storage/sync/convergence.test.ts`
-**Dev server.** `pnpm dev` — opens the Electron window, no URL.
-**E2E.** `Daily-dev` (`~/Library/Application Support/Daily-dev`) is the dedicated dev profile — test data may be freely created, edited, and deleted there without touching personal `Daily` data. Start the dev app with CDP (`pnpm --filter @daily/desktop exec electron-vite dev -- --remote-debugging-address=127.0.0.1 --remote-debugging-port=9225`), or build with `pnpm --filter @daily/desktop build:compress` and launch `./node_modules/.bin/electron apps/desktop --user-data-dir="$HOME/Library/Application Support/Daily-dev" --remote-debugging-address=127.0.0.1 --remote-debugging-port=9225` (or a temp dir), then attach `browser-test` (`tab attach 9225`). User-visible Electron UI changes use `Gate: normal` (`verify`) unless the user explicitly opts for `small`.
-**Language.** English
-**Runtime.** The app is driven through its Electron window (`pnpm dev`). The server runs as the `ghcr.io/scheron/daily-server` image, or from the package `pnpm build:server:package` emits — `cd apps/server/dist-server && npm install --omit=dev && node index.js start`. That install is not optional: the workspace's `better-sqlite3` is built for Electron's ABI, so a plain `node` cannot load the bundle.
-
-**bootstrap.** `pnpm install` (`apps/desktop`'s `postinstall` runs `electron-builder install-app-deps`)
-**link.** `.env`
-
-## Architecture
-
-- **Layers:** Model (SQLite CRUD, `_rowMappers` maps snake_case↔camelCase) → Service (business logic) → Controller (`StorageController`) → IPC → renderer store → component.
-- **Renderer↔main is exclusively `window.BridgeIPC`** (preload + contextBridge). No fs/electron in the renderer.
-- **AI** (`apps/desktop/src/main/ai/`): agent loop with `Before/AfterToolCall` hooks, running `@daily/tools`' shared tool set plus its own `respond` and `read_url`; delete tools suspend for user confirmation; only the `respond` tool is user-visible.
-
-## Conventions (enforced)
-
-- **Public-before-private:** public methods/exports first, private/helpers last; constructor after fields.
-- **Comments** follow the `writing-comments` skill.
-- **Errors** live in `apps/desktop/src/shared/errors/<domain>/` — one file per `Error` subclass; inline throws use enum codes there.
-- **`type` over `interface`** (reserve `interface` for shapes a class implements).
-- **Locality:** types/constants at the narrowest scope; lift to `apps/desktop/src/shared/` only when crossing the process boundary.
-- **Motion:** app animations currently run independently of OS Reduce Motion. A future app-level animations setting is deferred.
-- **CHANGELOG:** App Store-style, impersonal (no "you"), type-based sections. See `.agents/skills/release-daily/`; its optional release-media workflow covers feature previews and approved GitHub Release attachments.
-
-## Gotchas
-
-- **Soft deletes only** — set `deletedAt`, never hard-delete. Tasks are always scoped to a project (`main` always exists).
-- **A project is `Branch` in the code.** `branchId`, `BranchModel`, `branches.store`, and `branches` in the snapshot are all the project — one concept, two names, and the type name is the older one. The canonical word is **project** (`CONTEXT.md`); write it that way in anything a person reads. Renaming the type would move the snapshot shape, so it is not a drive-by.
-- **Snapshot version:** on any change to the sync snapshot shape, bump `Snapshot.version` in `packages/protocol/src/types/sync.ts` and handle older versions on read (a newer version aborts sync via `SnapshotVersionAheadError`).
-- **Tailwind stays in devDependencies** — as a prod dep it drags Rust natives into the asar.
-- macOS/arm64 only; Node ≥ 24.0.0, pnpm ≥ 10.26.0.
-
-## Skills
-
-Project skills live in `.agents/skills/`, which Codex reads directly. Claude Code discovers the same skills through the `.claude/skills` symlink to `../.agents/skills`. Add new skills under `.agents/skills/`.
-
-## Executors
-
-```toml
-[executors."antigravity".primary]
-model = "gemini-4-neon-xhigh"
-
-[executors."antigravity".secondary]
-model = "pro"
-
-[executors."codex".primary]
-model = "gpt-6.2-astra"
-effort = "high"
-
-[executors."codex".secondary]
-model = "gpt-6.2-sol"
-effort = "high"
+```bash
+pnpm evitest run packages/core/tests/storage/sync/convergence.test.ts
 ```
+
+## Desktop testing
+
+Verify user-visible changes in the Electron window. Development mode uses `~/Library/Application Support/Daily-dev`. Test data there can be created, changed and deleted. Keep personal Daily data out of tests.
+
+To inspect the development window over the Chrome DevTools Protocol (CDP), launch it with debugging enabled on `127.0.0.1:9225`.
+
+```bash
+pnpm --filter @daily/desktop exec electron-vite dev -- --remote-debugging-address=127.0.0.1 --remote-debugging-port=9225
+```
+
+For a fresh profile, launch the built app with a temporary home and data directory. Use a different free port for each concurrent instance.
+
+```bash
+pnpm --filter @daily/desktop build:compress && (
+  cd apps/desktop || exit 1
+  profile=$(mktemp -d) || exit 1
+  HOME="$profile" NODE_ENV=production ../../node_modules/.bin/electron . \
+    --user-data-dir="$profile" \
+    --remote-debugging-address=127.0.0.1 --remote-debugging-port=9225
+)
+```
+
+## Workspace
+
+- `apps/desktop` contains the Electron main process, preload and Vue 3 renderer. The renderer communicates with main through `window.BridgeIPC`, exposed by `apps/desktop/src/main/preload.ts`. Keep filesystem and Electron access out of the renderer.
+- `apps/server` serves sync and MCP. See [server setup](./apps/server/README.md) for deployment.
+- `packages/core` owns SQLite storage. `packages/core/src/storage/createStorageCore.ts` wires models and services. Models map database rows through `_rowMappers`. Services enforce business rules. Desktop operations reach the UI through `StorageController`, IPC, Pinia stores and Vue components.
+- `packages/protocol` defines shared data and sync contracts. `packages/std` provides shared types and utilities.
+- `packages/tools` defines the tools that MCP clients and the Daily Assistant use through `IWorkStorage`. The Assistant uses `respond` for user-visible replies and `read_url` for web content. Its policy hook in `apps/desktop/src/main/ai/policy/policyHook.ts` requires confirmation for destructive calls.
+
+Keep shared packages independent of Electron.
+
+## Data and sync
+
+- Every task belongs to a project. The built-in project `main` appears as **No Project** and cannot be deleted. Use **project** in user-facing text. In code and snapshots, `Branch`, `branchId` and `branches` refer to projects.
+- Soft-delete synced records by setting `deletedAt` so deletions propagate to other devices.
+- When the snapshot shape changes, extend `Snapshot.version` in `packages/protocol/src/types/sync.ts`. Update both `buildSnapshot` and `KNOWN_SNAPSHOT_VERSION` in `packages/core/src/utils/sync/snapshot/`. Support older snapshots on read and reject newer versions with `SnapshotVersionAheadError`.
+
+## Code conventions
+
+Project-specific guides live in [`.agents/skills/`](./.agents/skills/).
+
+- Put public exports and methods before private helpers. Place constructors after fields.
+- Prefer `type`. Reserve `interface` for contracts implemented by classes.
+- Keep types and constants close to their use. Move desktop definitions into `apps/desktop/src/shared/` when they cross the process boundary.
+- Group shared desktop errors by domain in `apps/desktop/src/shared/errors/`. Give each error subclass its own file and use domain error codes for inline throws.
+- Comment only on external constraints and non-obvious invariants. Explain why in the present tense. See [writing comments](./.agents/skills/writing-comments/SKILL.md).
+- Keep app animations independent of the OS Reduce Motion setting.
+- Keep Tailwind in `devDependencies` to exclude its native build tools from the packaged app.
+
+## Builds and releases
+
+```bash
+pnpm --filter @daily/desktop build    # Package the arm64 macOS disk image
+pnpm build:server                     # Bundle the sync server
+pnpm build:server:package             # Create the standalone server package
+node scripts/release.js --status      # Show pending changes for each artifact
+```
+
+To run the standalone server after packaging, install its dependencies for Node.js. The workspace copy of `better-sqlite3` targets Electron's native module ABI.
+
+```bash
+(cd apps/server/dist-server && npm install --omit=dev && node index.js start)
+```
+
+Use `node scripts/release.js app --dry-run` or `node scripts/release.js server --dry-run` to preview a release. Group changelog entries by change type and describe user-visible changes in an impersonal voice. See the [release guide](./.agents/skills/release-daily/SKILL.md).
