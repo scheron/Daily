@@ -246,6 +246,97 @@ it("ignores a reply during the next query's debounce", async () => {
   }
 })
 
+it("ignores a pending ID reply when the query becomes whitespace with a project selected [task-search#id-mode]", async () => {
+  vi.useFakeTimers()
+  const scope = effectScope()
+  try {
+    const match = {task: makeTask({id: "DT-match", branchId: "a"}), branch: null, score: 0}
+    const pending = Promise.withResolvers<TaskSearchPage>()
+    const request = vi.fn(async ({mode, query}: TaskSearchRequest) => {
+      if (mode === "id" && query === match.task.id) return pending.promise
+      return {items: [match], total: 1, revision: "project"}
+    })
+    mockBridgeIPC({"search:page": request})
+    const search = scope.run(() => useSearch({projectIds: ["a"]}))!
+
+    search.byId.value = true
+    search.query.value = match.task.id
+    await vi.advanceTimersByTimeAsync(0)
+    expect(request).toHaveBeenLastCalledWith({query: match.task.id, projectIds: ["a"], mode: "id", offset: 0, limit: 30})
+    expect(search.isSearching.value).toBe(true)
+
+    request.mockClear()
+    search.query.value = "  "
+    pending.resolve({items: [match], total: 1, revision: "match"})
+    await vi.advanceTimersByTimeAsync(300)
+    expect(search.hasCriteria.value).toBe(false)
+    expect(search.items.value).toEqual([])
+    expect(search.total.value).toBe(0)
+    expect(search.isSearching.value).toBe(false)
+    expect(request).not.toHaveBeenCalled()
+  } finally {
+    scope.stop()
+    vi.useRealTimers()
+  }
+})
+
+it("starts ID lookup at the first page and discards pending text work on a mode switch [task-search#id-mode]", async () => {
+  vi.useFakeTimers()
+  const scope = effectScope()
+  try {
+    const mention = {task: makeTask({id: "mention", branchId: "a"}), branch: null, score: 1}
+    const match = {task: makeTask({id: "DT-match", branchId: "a"}), branch: null, score: 0}
+    const pendingPage = Promise.withResolvers<TaskSearchPage>()
+    const request = vi.fn(async ({mode, offset}: TaskSearchRequest) => {
+      if (offset) return pendingPage.promise
+      if (mode === "id") return {items: [match], total: 1, revision: "id"}
+      return {items: [mention], total: 2, revision: "text"}
+    })
+    mockBridgeIPC({"search:page": request})
+    const search = scope.run(() => useSearch({projectIds: ["a"]}))!
+
+    search.query.value = match.task.id
+    await vi.advanceTimersByTimeAsync(300)
+    expect(search.items.value).toEqual([mention])
+    search.loadMore()
+    expect(request).toHaveBeenLastCalledWith({query: match.task.id, projectIds: ["a"], offset: 1, limit: 30, revision: "text"})
+
+    search.byId.value = true
+    await vi.advanceTimersByTimeAsync(0)
+    expect(request).toHaveBeenLastCalledWith({query: match.task.id, projectIds: ["a"], mode: "id", offset: 0, limit: 30})
+    expect(search.items.value).toEqual([match])
+
+    pendingPage.resolve({items: [mention], total: 2, revision: "text"})
+    await vi.advanceTimersByTimeAsync(0)
+    expect(search.items.value).toEqual([match])
+    expect(search.total.value).toBe(1)
+
+    search.byId.value = false
+    await vi.advanceTimersByTimeAsync(0)
+    expect(search.items.value).toEqual([mention])
+
+    request.mockClear()
+    search.query.value = "DT-other"
+    await vi.advanceTimersByTimeAsync(100)
+    expect(request).not.toHaveBeenCalled()
+
+    search.query.value = match.task.id
+    search.byId.value = true
+    await vi.advanceTimersByTimeAsync(0)
+    expect(request).toHaveBeenLastCalledWith({query: match.task.id, projectIds: ["a"], mode: "id", offset: 0, limit: 30})
+    expect(search.items.value).toEqual([match])
+
+    await vi.advanceTimersByTimeAsync(300)
+    expect(request).toHaveBeenCalledTimes(1)
+    expect(search.items.value).toEqual([match])
+    expect(search.total.value).toBe(1)
+    expect(search.isSearching.value).toBe(false)
+  } finally {
+    scope.stop()
+    vi.useRealTimers()
+  }
+})
+
 it("applies a filter edit immediately and cancels the pending text timer", async () => {
   vi.useFakeTimers()
   const scope = effectScope()

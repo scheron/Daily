@@ -5,6 +5,7 @@ import {expect, it, vi} from "vitest"
 
 import {getToday} from "@daily/std"
 
+import {useBranchesStore} from "@/stores/branches"
 import ModalProvider from "@/ui/overlays/ModalProvider/ModalProvider.vue"
 import {useSearchModal} from "@/ui/overlays/SearchModal"
 import {DOMWrapper, flushPromises, mount} from "@vue/test-utils"
@@ -12,7 +13,7 @@ import {mockBridgeIPC} from "../../helpers/bridgeIPC"
 import {makeTask} from "../../helpers/taskFixtures"
 
 import type {Changeset} from "@daily/core"
-import type {TaskSearchPage, TaskSearchRequest} from "@daily/protocol"
+import type {Branch, TaskSearchPage, TaskSearchRequest} from "@daily/protocol"
 
 it.each(["Escape in calendar", "Escape on body", "backdrop"])(
   "discards a date draft on %s without closing search or changing the applied filter",
@@ -131,9 +132,97 @@ it("retries a failed refresh after the last page without clearing filters or res
     expect(dialog.findAll("article").map((article) => article.text())).toEqual(visibleResults)
     expect(undated.attributes("aria-pressed")).toBe("true")
   } finally {
+    await new DOMWrapper(document.body).trigger("keydown", {key: "Escape"})
     wrapper.unmount()
     disposePinia(pinia)
     consoleError.mockRestore()
+  }
+})
+
+it("prompts for a full ID with filters active and restores text mode after reopening [task-search#id-mode]", async () => {
+  vi.useFakeTimers()
+  const project = makeProject("work", {name: "Work project"})
+  const exact = {task: makeTask({id: "DT-match", content: "Exact task"}), branch: null, score: 0}
+  const filtered = {task: makeTask({branchId: project.id, content: "Project task"}), branch: project, score: 0}
+  mockBridgeIPC({
+    async "search:page"({mode, query, projectIds}: TaskSearchRequest) {
+      const items = [exact, filtered].filter(
+        ({task}) => (!projectIds?.length || projectIds.includes(task.branchId)) && (mode !== "id" || task.id === query),
+      )
+      return {items, total: items.length, revision: "current"}
+    },
+  })
+  const pinia = createPinia()
+  useBranchesStore(pinia).branches = [project]
+  const wrapper = mountSearch(pinia)
+  try {
+    const open = wrapper.get("button")
+    await open.trigger("click")
+    const body = new DOMWrapper(document.body)
+    const dialogSelector = '[role="dialog"][aria-label="Search tasks"]'
+    const dialog = body.get(dialogSelector)
+    const results = dialog.get('[aria-label="Results"]')
+    const count = results.get('[aria-live="polite"]')
+    const input = dialog.get<HTMLInputElement>("input")
+    const mode = dialog.get('button[aria-label="Search by task ID"]')
+
+    function getButton(label: string) {
+      return dialog.findAll("button").find((button) => button.text() === label)!
+    }
+
+    await dialog
+      .findAll('button[aria-expanded="false"]')
+      .find((button) => button.text().includes("Projects"))!
+      .trigger("click")
+    const projectFilter = getButton(project.name)
+    await projectFilter.trigger("click")
+    await vi.advanceTimersByTimeAsync(0)
+    expect(results.get("article").text()).toContain("Project task")
+
+    await mode.trigger("click")
+    await input.setValue("   ")
+    await vi.advanceTimersByTimeAsync(300)
+    expect(results.text()).toContain("Enter a full task ID")
+    expect(count.text()).toBe("")
+    expect(results.find("article").exists()).toBe(false)
+
+    await input.setValue("DT-match")
+    await vi.advanceTimersByTimeAsync(300)
+    expect(results.text()).toContain("No tasks found")
+    expect(count.text()).toBe("0 tasks")
+
+    await getButton("Reset filters").trigger("click")
+    await vi.advanceTimersByTimeAsync(0)
+    expect(mode.attributes("aria-pressed")).toBe("true")
+    expect(input.element.value).toBe("DT-match")
+    expect(results.get("article").text()).toContain("Exact task")
+
+    await projectFilter.trigger("click")
+    await dialog.get('button[aria-label="Clear search text"]').trigger("click")
+    await vi.advanceTimersByTimeAsync(0)
+    expect(input.element.value).toBe("")
+    expect(mode.attributes("aria-pressed")).toBe("true")
+    expect(projectFilter.attributes("aria-pressed")).toBe("true")
+    expect(results.text()).toContain("Enter a full task ID")
+    expect(count.text()).toBe("")
+
+    await mode.trigger("click")
+    await vi.advanceTimersByTimeAsync(0)
+    expect(results.get("article").text()).toContain("Project task")
+    expect(count.text()).toBe("1 task")
+
+    await mode.trigger("click")
+    await body.trigger("keydown", {key: "Escape"})
+    expect(body.find(dialogSelector).exists()).toBe(false)
+    await open.trigger("click")
+    const reopened = body.get(dialogSelector)
+    expect(reopened.get('button[aria-label="Search by task ID"]').attributes("aria-pressed")).toBe("false")
+    expect(reopened.get("input").attributes("placeholder")).toBe("Search tasks…")
+  } finally {
+    await new DOMWrapper(document.body).trigger("keydown", {key: "Escape"})
+    wrapper.unmount()
+    disposePinia(pinia)
+    vi.useRealTimers()
   }
 })
 
@@ -147,4 +236,8 @@ function mountSearch(pinia: ReturnType<typeof createPinia>) {
     }),
     {attachTo: document.body, global: {plugins: [pinia], directives: {tooltip: {}}}},
   )
+}
+
+function makeProject(id: string, overrides: Partial<Branch> = {}): Branch {
+  return {id, name: id, description: "", createdAt: "", updatedAt: "", deletedAt: null, ...overrides}
 }

@@ -1,3 +1,3 @@
 import type {TaskSearchRequest} from "@daily/protocol"
 
-export type SearchFilters = Omit<TaskSearchRequest, "query" | "offset" | "limit">
+export type SearchFilters = Omit<TaskSearchRequest, "query" | "mode" | "offset" | "limit">

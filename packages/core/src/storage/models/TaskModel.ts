@@ -91,10 +91,14 @@ export class TaskModel {
     return rows.map(rowToTask)
   }
 
-  getSearchCandidateIds({projectIds, milestoneIds, statuses, tagIds, plannedDate}: TaskSearchRequest): Task["id"][] {
+  getSearchCandidateIds({query, mode, projectIds, milestoneIds, statuses, tagIds, plannedDate}: TaskSearchRequest): Task["id"][] {
     const conditions = ["t.deleted_at IS NULL"]
     const values: string[] = []
 
+    if (mode === "id") {
+      conditions.push("t.id = ?")
+      values.push(query)
+    }
     if (projectIds?.length) {
       conditions.push("COALESCE(t.branch_id, ?) IN (SELECT value FROM json_each(?))")
       values.push(NO_PROJECT_ID, JSON.stringify(projectIds))

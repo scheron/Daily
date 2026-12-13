@@ -17,12 +17,14 @@ export function useSearch(filters: MaybeRefOrGetter<SearchFilters | null>) {
   const storageChanges = useStorageChangesStore()
 
   const query = ref("")
+  const byId = ref(false)
   const snapshot = shallowRef<SearchSnapshot | null>(null)
 
   const criteria = computed<TaskSearchRequest | null>(() => {
     const committedQuery = query.value.trim()
+    if (byId.value && !committedQuery) return null
     const committedFilters = toValue(filters)
-    return committedQuery || committedFilters ? {...committedFilters, query: committedQuery} : null
+    return committedQuery || committedFilters ? {...committedFilters, query: committedQuery, ...(byId.value && {mode: "id"})} : null
   })
   const current = computed(() => (snapshot.value?.request === criteria.value ? snapshot.value : null))
   const hasCriteria = computed(() => criteria.value !== null)
@@ -79,11 +81,11 @@ export function useSearch(filters: MaybeRefOrGetter<SearchFilters | null>) {
   }
 
   watch(
-    criteria,
-    (request, previous) => {
+    [criteria, byId],
+    ([request, isIdMode], [previous, wasIdMode]) => {
       cancelDebounce()
       if (!request) return
-      if (request.query && request.query !== previous?.query) debounceSearch(request)
+      if (request.query && request.query !== previous?.query && isIdMode === wasIdMode) debounceSearch(request)
       else void search(request)
     },
     {immediate: true},
@@ -97,5 +99,5 @@ export function useSearch(filters: MaybeRefOrGetter<SearchFilters | null>) {
     off()
   })
 
-  return {query, items, total, isSearching, hasPageError, hasRefreshError, hasCriteria, loadMore, retryRefresh}
+  return {query, byId, items, total, isSearching, hasPageError, hasRefreshError, hasCriteria, loadMore, retryRefresh}
 }

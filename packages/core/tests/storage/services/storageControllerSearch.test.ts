@@ -69,6 +69,62 @@ describe("StorageController — filtered task pages", () => {
     db?.close()
   })
 
+  it("switches between a task and mentions of its ID with the same project filter [task-search#id-mode]", async () => {
+    const {db: database, taskModel, controller} = makeHarness()
+    db = database
+    const target = taskModel.createTask(makeTaskInput({id: "DT-7gkZxBw4eLt8psuNUpi5b", content: "Fix the printer"}))
+    const mention = taskModel.createTask(makeTaskInput({content: `Follow up on ${target.id}`}))
+    await controller.searchService.initializeIndex()
+
+    const request = {query: target.id, projectIds: ["main"]}
+    const textPage = await controller.searchTaskPage(request)
+    expect(textPage.total).toBe(1)
+    expect(textPage.items.map(({task}) => task.id)).toEqual([mention.id])
+
+    const idPage = await controller.searchTaskPage({...request, mode: "id"})
+    expect(idPage.total).toBe(1)
+    expect(idPage.items.map(({task}) => task.id)).toEqual([target.id])
+    expect(idPage.items[0].matches).toBeUndefined()
+  })
+
+  it("trims a legacy ID and requires its full value with matching case [task-search#id-mode]", async () => {
+    const {db: database, taskModel, controller} = makeHarness()
+    db = database
+    const id = "LegacyTask_42"
+    taskModel.createTask(makeTaskInput({id, content: `Reference: ${id}`}))
+    await controller.searchService.initializeIndex()
+
+    const page = await controller.searchTaskPage({query: ` \t${id}  `, mode: "id"})
+    expect(page.items.map(({task}) => task.id)).toEqual([id])
+    expect((await controller.searchTaskPage({query: "legacytask_42", mode: "id"})).total).toBe(0)
+    expect((await controller.searchTaskPage({query: "LegacyTask", mode: "id"})).total).toBe(0)
+  })
+
+  it("excludes an exact ID match outside the project filter or in the trash [task-search#id-mode]", async () => {
+    const {db: database, taskModel, branchModel, controller} = makeHarness()
+    db = database
+    const project = branchModel.createBranch({name: "Other project"})
+    const target = taskModel.createTask(makeTaskInput({content: "Fix the printer"}))
+    await controller.searchService.initializeIndex()
+
+    const request = {query: target.id, mode: "id"}
+    expect((await controller.searchTaskPage({...request, projectIds: [project.id]})).total).toBe(0)
+    expect((await controller.searchTaskPage(request)).items.map(({task}) => task.id)).toEqual([target.id])
+
+    taskModel.deleteTask(target.id)
+    expect((await controller.searchTaskPage(request)).total).toBe(0)
+  })
+
+  it("returns an empty page for a blank ID even with an active filter [task-search#id-mode]", async () => {
+    const {db: database, taskModel, controller} = makeHarness()
+    db = database
+    const task = taskModel.createTask(makeTaskInput())
+
+    const request = {query: "   ", projectIds: ["main"]}
+    expect((await controller.searchTaskPage(request)).items.map(({task}) => task.id)).toEqual([task.id])
+    expect(await controller.searchTaskPage({...request, mode: "id"})).toEqual({items: [], total: 0, revision: ""})
+  })
+
   it("finds a Markdown-formatted phrase beyond the first thousand characters", async () => {
     const {db: database, taskModel, controller} = makeHarness()
     db = database

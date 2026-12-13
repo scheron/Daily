@@ -27,11 +27,9 @@ it("offers search filters for every true status and finds Ready to Merge without
   const {default: SearchModal} = await import(`${SRC}/ui/overlays/SearchModal/SearchModal.vue`)
   const wrapper = mount(SearchModal, {global: {directives: {tooltip: {}}}})
   try {
-    await wrapper
-      .findAll('button[aria-expanded="false"]')
-      .find((button) => button.text().startsWith("Status"))
-      .trigger("click")
-    const options = wrapper.findAll("button[aria-pressed]")
+    const statusFilter = wrapper.findAll('button[aria-expanded="false"]').find((button) => button.text().startsWith("Status"))
+    await statusFilter.trigger("click")
+    const options = wrapper.get(`[id="${statusFilter.attributes("aria-controls")}"]`).findAll("button[aria-pressed]")
     expect(options.map((button) => button.text())).toEqual([
       "Backlog",
       "To Do",

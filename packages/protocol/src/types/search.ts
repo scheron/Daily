@@ -6,6 +6,7 @@ export type PlannedDateFilter = {kind: "any"} | {kind: "date"; date: ISODate} | 
 /** Empty groups impose no restriction. Values in a group are alternatives, and active groups are combined. */
 export type TaskSearchRequest = {
   query: string
+  mode?: "text" | "id"
   projectIds?: Branch["id"][]
   milestoneIds?: Milestone["id"][]
   tagIds?: Tag["id"][]

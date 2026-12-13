@@ -33,24 +33,18 @@ export class SearchService {
 
   async searchTaskPage(request: TaskSearchRequest): Promise<TaskSearchPage> {
     const query = request.query.trim()
-    const {projectIds, milestoneIds, tagIds, statuses, plannedDate} = request
-    if (
-      !query &&
-      !projectIds?.length &&
-      !milestoneIds?.length &&
-      !tagIds?.length &&
-      !statuses?.length &&
-      (!plannedDate || plannedDate.kind === "any")
-    ) {
-      return {items: [], total: 0, revision: ""}
-    }
+    const {mode, projectIds, milestoneIds, tagIds, statuses, plannedDate} = request
+    const byId = mode === "id"
+    const hasFilters = projectIds?.length || milestoneIds?.length || tagIds?.length || statuses?.length || (plannedDate && plannedDate.kind !== "any")
+    if (!query && (byId || !hasFilters)) return {items: [], total: 0, revision: ""}
 
-    const eligibleIds = this._taskModel.getSearchCandidateIds(request)
-    const matches = query
-      ? this._searchIndex
-          .search(query, {eligibleIds: new Set(eligibleIds), limit: eligibleIds.length})
-          .map(({task, score, matches}) => ({id: task.id, score, matches}))
-      : eligibleIds.map((id) => ({id, score: 0}))
+    const eligibleIds = this._taskModel.getSearchCandidateIds({...request, query})
+    const matches =
+      query && !byId
+        ? this._searchIndex
+            .search(query, {eligibleIds: new Set(eligibleIds), limit: eligibleIds.length})
+            .map(({task, score, matches}) => ({id: task.id, score, matches}))
+        : eligibleIds.map((id) => ({id, score: 0}))
     if (!matches.length) return {items: [], total: 0, revision: ""}
 
     const branches = this._getBranchesById()

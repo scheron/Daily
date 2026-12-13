@@ -44,7 +44,7 @@ const datePickerRef = useTemplateRef("datePicker")
 
 const {selection, filters, projects, milestones, tags, days, plannedDate, toggleProject, toggleMilestone, toggleTag, toggleStatus, resetFilters} =
   useSearchFilters()
-const {query, items, total, isSearching, hasPageError, hasRefreshError, hasCriteria, loadMore, retryRefresh} = useSearch(filters)
+const {query, byId, items, total, isSearching, hasPageError, hasRefreshError, hasCriteria, loadMore, retryRefresh} = useSearch(filters)
 const {prepareNavigation} = useSearchTaskNavigation()
 const {revealTask} = useTaskColumns()
 
@@ -127,7 +127,7 @@ useEventListener(window, "keydown", onKeydown, {capture: true})
     >
       <aside class="border-base-300 flex min-h-0 min-w-0 flex-col border-b min-[721px]:border-b-0 min-[721px]:border-r" aria-label="Search controls">
         <div class="px-4 pb-1 pt-4">
-          <SearchInput v-model="query" />
+          <SearchInput v-model="query" v-model:by-id="byId" />
           <div class="mt-2 flex items-center justify-between">
             <h2 class="text-sm font-semibold">Filters</h2>
             <BaseButton type="button" variant="ghost-muted" size="sm" :disabled="!filters" @click="resetFilters">Reset filters</BaseButton>
@@ -241,7 +241,7 @@ useEventListener(window, "keydown", onKeydown, {capture: true})
                 v-for="result in items"
                 :key="result.task.id"
                 :result
-                :query
+                :query="byId ? '' : query"
                 :milestone-name="result.task.milestoneId ? (milestonesStore.milestonesMap.get(result.task.milestoneId)?.name ?? null) : null"
                 @open="navigateToTask(result)"
               />
@@ -275,8 +275,8 @@ useEventListener(window, "keydown", onKeydown, {capture: true})
             </template>
             <template v-else>
               <BaseIcon name="search" class="text-base-content/55 mb-1 size-9" />
-              <p class="text-sm font-semibold">Search across all tasks</p>
-              <p class="text-base-content/70 text-xs">Enter text or select a filter.</p>
+              <p class="text-sm font-semibold">{{ byId ? "Enter a full task ID" : "Search across all tasks" }}</p>
+              <p v-if="!byId" class="text-base-content/70 text-xs">Enter text or select a filter.</p>
             </template>
           </div>
         </div>
