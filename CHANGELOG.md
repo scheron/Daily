@@ -1,5 +1,28 @@
 # Changelog
 
+## v0.44.0 - 2026-12-15
+
+### ✨ New Features
+
+- **Filtered task search** — search tasks by text, filters, or both across Planned date (any date, single day, date range, or undated), Projects, Milestones, Tags, and Status, with full formatted task previews beside the filters. Toggle **ID** in the search field to look up a task by its exact full ID without losing active filters.
+- **Full Activity view** — **View all** in the Activity header opens the full timeline across the task panel, showing complete comments with attachments alongside history and keeping the current date, time, and source markers visible while scrolling.
+- **Assistant task links** — task titles and standalone task IDs in built-in AI Assistant replies (including saved conversations) now link directly to that task in the main window, preserving unsaved edits if a switch is cancelled.
+- **Subtask drafts** — new subtasks can be opened in the full Markdown editor immediately, even while empty. The inline row and full editor share one unsaved draft so formatting and attachments stay intact without creating duplicates.
+
+### 🎨 Improvements
+
+- **Activity** — individual days can be collapsed and expanded independently by clicking a day header. Comments longer than six lines in task details now show a persistent **View more** link below the preview.
+- **Editor** — slash menu commands are grouped with separators. The new **Paragraph** command turns a heading or block back into a paragraph while keeping inline formatting and links, and slash-menu **Clear Formatting** resets the whole block to a plain paragraph.
+- **Card menu** — the **Status** submenu now uses the same searchable status picker as task details, with colored icons, a checkmark on the current status, and options matching the active board mode.
+
+### 🐛 Bug Fixes
+
+- **Agents** — connected MCP agents and the built-in AI Assistant no longer update task status proactively when only reading or discussing the board; workflow updates apply only when work is linked to a specific task. Requires the latest Daily Server.
+- **Task details** — fixed descenders on letters like `g`, `p`, and `y` being clipped at the bottom of task property values such as Backlog.
+- **Settings** — fixed the **Source** link in Settings → General → About opening GitHub inside a separate Daily window instead of the default browser.
+
+---
+
 ## v0.43.0 - 2026-11-24
 
 ### 💥 Breaking Changes
