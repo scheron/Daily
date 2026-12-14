@@ -11,8 +11,8 @@ const emit = defineEmits<{pick: [index: number]}>()
 
 const listRef = useTemplateRef<HTMLUListElement>("list")
 
-function getRowClasses(isRemoving: boolean) {
-  return cn("slash-command-row", {"slash-tag-remove": isRemoving})
+function getRowClasses(isRemoving: boolean, separatorBefore = false) {
+  return cn("slash-command-row", {"slash-tag-remove": isRemoving, "slash-command-group-start": separatorBefore})
 }
 
 watch(
@@ -33,7 +33,7 @@ watch(
         :key="index"
         v-tooltip="row.tooltip"
         role="option"
-        :class="getRowClasses(row.tone === 'remove')"
+        :class="getRowClasses(row.tone === 'remove', row.separatorBefore)"
         :aria-selected="index === menu.selected ? 'true' : 'false'"
         @click="emit('pick', index)"
       >

@@ -16,6 +16,6 @@ const cellVariant = computed(() => (props.isEmpty ? "cell-muted" : "cell"))
 <template>
   <BaseButton :variant="cellVariant" class="w-full min-w-0" @click="emit('click')">
     <slot name="icon" />
-    <span class="min-w-0 flex-1 truncate text-left leading-none">{{ label }}</span>
+    <span class="min-w-0 flex-1 truncate text-left">{{ label }}</span>
   </BaseButton>
 </template>

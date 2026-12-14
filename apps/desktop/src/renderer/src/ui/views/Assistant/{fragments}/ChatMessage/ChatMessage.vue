@@ -31,6 +31,7 @@ defineEmits<{
 const aiStore = useAiStore()
 
 const isUser = computed(() => props.message.role === "user")
+const canLinkTasks = computed(() => props.message.isFinalReply ?? (props.message.status === "complete" || props.message.status === undefined))
 const isStreaming = computed(() => props.message.status === "streaming")
 const hasFinalContent = computed(() => (props.message.content?.length ?? 0) > 0)
 const canRetryFailed = computed(() => props.message.status === "failed" && props.isLast && props.precedingIsUser)
@@ -75,7 +76,7 @@ function copyMessage() {
             <ToolCallGroup v-else :tools="block.tools" :streaming="isStreaming && i === blocks.length - 1" />
           </template>
 
-          <ChatMarkdown v-if="message.content" :text="message.content" />
+          <ChatMarkdown v-if="message.content" :text="message.content" :task-links="canLinkTasks" />
 
           <p v-if="message.status === 'cancelled'" class="text-base-content/50 text-xs italic">Generation stopped.</p>
 

@@ -10,6 +10,7 @@ export type SlashMenu = {
     iconColor?: string
     color?: string
     tone?: "remove"
+    separatorBefore?: boolean
   }>
   selected: number
 }

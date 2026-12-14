@@ -33,6 +33,7 @@ export function useAiSession(ctx: AiSessionContext) {
           timestamp: turn.finishedAt ?? turn.startedAt,
           segments: turn.segments,
           usage: turn.usage,
+          isFinalReply: turn.status === "completed",
         })
       }
     }

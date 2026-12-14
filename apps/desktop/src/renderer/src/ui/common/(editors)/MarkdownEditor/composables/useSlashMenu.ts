@@ -2,17 +2,22 @@ import {shallowRef} from "vue"
 
 import {REGEXP_METACHARACTER_REGEX, THROUGH_LAST_TEXTBLOCK_BREAK_REGEX, TRAILING_SLASH_COMMAND_REGEX} from "@/constants/regex"
 import {Extension} from "@tiptap/core"
+import {Fragment, Slice} from "@tiptap/pm/model"
 import {PluginKey} from "@tiptap/pm/state"
+import {canSplit, liftTarget, ReplaceAroundStep} from "@tiptap/pm/transform"
 import Suggestion from "@tiptap/suggestion"
 
 import type {IconName} from "@/types/icons"
 import type {SlashMenu} from "@/ui/common/(misc)/SlashCommandRows"
 import type {ChainedCommands, Editor, Range} from "@tiptap/core"
+import type {NodeRange, NodeType} from "@tiptap/pm/model"
+import type {Transaction} from "@tiptap/pm/state"
 import type {SuggestionProps} from "@tiptap/suggestion"
 import type {Ref} from "vue"
 import type {NestedCommand} from "../types"
 
-type SlashItem = {row: SlashMenu["rows"][number]; apply: (editor: Editor, range: Range) => void}
+type SlashGroup = "task" | "text" | "list" | "insert"
+type SlashItem = {row: SlashMenu["rows"][number]; group?: SlashGroup; apply: (editor: Editor, range: Range) => void}
 
 export function useSlashMenu(commands: readonly NestedCommand[], linkDialogOpen: Ref<boolean>) {
   let suggestion: SuggestionProps<SlashItem, SlashItem> | null = null
@@ -89,42 +94,50 @@ export function useSlashMenu(commands: readonly NestedCommand[], linkDialogOpen:
       }))
     }
 
-    type BlockCommand = [label: string, icon: IconName, command: (chain: ChainedCommands) => ChainedCommands]
+    type BlockCommand = [group: SlashGroup, label: string, icon: IconName, command: (chain: ChainedCommands) => ChainedCommands]
     const headingLevels = [1, 2, 3, 4, 5, 6] as const
     const blockCommands: BlockCommand[] = [
-      ["Divider", "minus", (chain) => chain.setHorizontalRule()],
-      ...headingLevels.map((level): BlockCommand => [`Heading ${level}`, `heading-${level}`, (chain) => chain.toggleHeading({level})]),
-      ["Bullet List", "layout-list", (chain) => chain.toggleBulletList()],
-      ["Numbered List", "list-ordered", (chain) => chain.toggleOrderedList()],
-      ["Checkbox", "checkbox", (chain) => chain.toggleTaskList()],
-      ["Quote", "quote", (chain) => chain.toggleBlockquote()],
-      ["Code Block", "code-block", (chain) => chain.toggleCodeBlock()],
-      ["Table", "table", (chain) => chain.insertTable({rows: 3, cols: 3, withHeaderRow: true})],
+      ["text", "Paragraph", "markdown", (chain) => formatParagraph(chain, false)],
+      ...headingLevels.map((level): BlockCommand => ["text", `Heading ${level}`, `heading-${level}`, (chain) => chain.toggleHeading({level})]),
+      ["text", "Quote", "quote", (chain) => chain.toggleBlockquote()],
+      ["text", "Code Block", "code-block", (chain) => chain.toggleCodeBlock()],
+      ["text", "Clear Formatting", "remove-formatting", (chain) => formatParagraph(chain, true)],
+      ["list", "Bullet List", "layout-list", (chain) => chain.toggleBulletList()],
+      ["list", "Numbered List", "list-ordered", (chain) => chain.toggleOrderedList()],
+      ["list", "Checkbox", "checkbox", (chain) => chain.toggleTaskList()],
+      ["insert", "Divider", "minus", (chain) => chain.setHorizontalRule()],
+      ["insert", "Table", "table", (chain) => chain.insertTable({rows: 3, cols: 3, withHeaderRow: true})],
     ]
-    const blocks: SlashItem[] = blockCommands.map(([label, icon, command]) => ({
+    const blocks: SlashItem[] = blockCommands.map(([group, label, icon, command]) => ({
+      group,
       row: {label, icon},
       apply: (editor, range) => command(editor.chain().focus().deleteRange(range)).run(),
     }))
     const taskItems: SlashItem[] = commands
       .filter((command) => command.isAvailable?.() !== false)
       .map(({label, icon}) => ({
+        group: "task",
         row: {label, icon},
         apply: (editor, range) => editor.chain().focus().insertContentAt(range, `/${label} `).run(),
       }))
     const link: SlashItem = {
+      group: "insert",
       row: {label: "Link", icon: "link"},
       apply(editor, range) {
         editor.commands.deleteRange(range)
         linkDialogOpen.value = true
       },
     }
-    return [blocks[0], ...taskItems, ...blocks.slice(1), link].filter(({row}) => row.label.toLowerCase().includes(query.toLowerCase()))
+    return [...taskItems, ...blocks, link].filter(({row}) => row.label.toLowerCase().includes(query.toLowerCase()))
   }
 
   function update(next: SuggestionProps<SlashItem, SlashItem>) {
     const selected = suggestion?.query === next.query ? (menu.value?.selected ?? 0) : 0
     suggestion = next
-    menu.value = next.items.length ? {rows: next.items.map(({row}) => row), selected: Math.min(selected, next.items.length - 1)} : null
+    const rows = next.items.map(({row, group}, index, items) =>
+      index > 0 && group !== items[index - 1].group ? {...row, separatorBefore: true} : row,
+    )
+    menu.value = rows.length ? {rows, selected: Math.min(selected, rows.length - 1)} : null
   }
 
   function getAnchor() {
@@ -160,4 +173,55 @@ export function useSlashMenu(commands: readonly NestedCommand[], linkDialogOpen:
   }
 
   return {extension, menu, getAnchor, pick, dismiss}
+}
+
+function formatParagraph(chain: ChainedCommands, clearMarks: boolean) {
+  return chain.command(({tr, state}) => {
+    const {paragraph, blockquote, listItem, taskItem, orderedList} = state.schema.nodes
+    const pos = tr.selection.from
+    tr.setBlockType(pos, pos, paragraph)
+
+    while (true) {
+      const range = tr.selection.$from.blockRange()
+      if (!range) break
+      if (range.parent.type === listItem || range.parent.type === taskItem) {
+        if (range.startIndex === 0) liftListParagraph(tr, range, orderedList)
+        break
+      }
+      if (range.parent.type !== blockquote) break
+      const target = liftTarget(range)
+      if (target === null) break
+      tr.lift(range, target)
+    }
+
+    const {$from} = tr.selection
+    if (clearMarks) tr.removeMark($from.start(), $from.end()).setStoredMarks([])
+    tr.setMeta("preventAutolink", true)
+    return true
+  })
+}
+
+function liftListParagraph(tr: Transaction, range: NodeRange, orderedList: NodeType) {
+  const hasContinuation = range.parent.childCount > 1
+  if (hasContinuation) {
+    // The remaining item needs a paragraph as its first block.
+    if (!canSplit(tr.doc, range.end)) return
+    tr.split(range.end)
+  }
+
+  const {$from} = tr.selection
+  const {depth} = range
+  const listDepth = depth - 1
+  const list = $from.node(listDepth)
+  const index = $from.index(listDepth)
+  const atStart = index === 0
+  const atEnd = index === list.childCount - 1
+  const start = $from.before(depth)
+  const end = $from.after(depth)
+  const before = atStart ? Fragment.empty : Fragment.from(list.copy(Fragment.empty))
+  const attrs = list.type === orderedList ? {...list.attrs, start: list.attrs.start + index + Number(!hasContinuation)} : list.attrs
+  const after = atEnd ? Fragment.empty : Fragment.from(list.type.create(attrs))
+  const slice = new Slice(before.append(after), atStart ? 0 : 1, atEnd ? 0 : 1)
+
+  tr.step(new ReplaceAroundStep(start - Number(atStart), end + Number(atEnd), start + 1, end - 1, slice, Number(!atStart), true))
 }

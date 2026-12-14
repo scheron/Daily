@@ -79,18 +79,25 @@ describe("Comment preview geometry proxy", () => {
     await settle()
   }
 
-  it("clips at the sixth measured line only when a seventh continues, using a geometry proxy", async () => {
+  it("clips at the sixth measured line only when a seventh continues, using a geometry proxy [activity#comment-action-fade]", async () => {
     await setup("line 1\nline 2\nline 3\nline 4\nline 5\nline 6\nline 7")
 
     expect(wrapper.find(".comment-markdown").element.style.maxHeight).toBe("120px")
     expect(wrapper.find(".comment-markdown").element.style.getPropertyValue("--comment-fade-height")).toBe("20px")
     expect(wrapper.text()).toContain("line 7")
+    const more = wrapper.get("[data-comment-opener]")
+    expect(more.text()).toBe("View more")
+    expect(more.element.closest(".comment-actions, .comment-markdown")).toBeNull()
+    more.element.focus()
 
     await wrapper.setProps({comment: makeComment("line 1\nline 2\nline 3\nline 4\nline 5\nline 6")})
     await settle()
 
     expect(wrapper.find(".comment-markdown").element.style.maxHeight).toBe("")
     expect(wrapper.find(".comment-markdown").element.style.getPropertyValue("--comment-fade-height")).toBe("")
+    const arrow = wrapper.get("button[aria-label='Open comment']")
+    expect(document.activeElement).toBe(arrow.element)
+    expect(wrapper.text()).not.toContain("View more")
   })
   it("excludes links below the cutoff from sequential focus while keeping visible links accessible, using a geometry proxy", async () => {
     elementRect = (element) => {
@@ -150,7 +157,7 @@ describe("Comment preview geometry proxy", () => {
     expect(document.activeElement).toBe(last)
   })
 
-  it("returns focus to the row when a focused link becomes clipped and restores replacement content, using a geometry proxy", async () => {
+  it("returns focus to the row when a focused link becomes clipped and restores replacement content, using a geometry proxy [activity#comment-action-fade]", async () => {
     textRects = () => [rect(100)]
     elementRect = (element) => (element.matches(".markdown-preview-content a[href]") ? rect(220) : rect(100, 160))
     await setup("line 1\nline 2\nline 3\nline 4\nline 5\nline 6\n[line 7](https://example.com/seven)")
@@ -164,7 +171,7 @@ describe("Comment preview geometry proxy", () => {
 
     expect(document.activeElement).toBe(wrapper.find(".comment-row").element)
     expect(link.closest("[inert]")).not.toBeNull()
-    expect(wrapper.find("button[aria-label='Open comment']").element.closest("[inert]")).toBeNull()
+    expect(wrapper.get("[data-comment-opener]").element.closest("[inert]")).toBeNull()
 
     await wrapper.setProps({comment: makeComment("[line 1 replacement](https://example.com/replacement)")})
     await settle()
@@ -236,27 +243,22 @@ describe("Comment preview geometry proxy", () => {
     expect(wrapper.find(".comment-markdown").element.style.maxHeight).toBe("120px")
   })
 
-  it("clears stale clipping after resize and measures again when a hidden panel returns, using a geometry proxy", async () => {
+  it("keeps the opener while the panel is hidden and updates it when the panel returns, using a geometry proxy [activity#comment-action-fade]", async () => {
     textRects = () => Array.from({length: 7}, (_, index) => rect(100 + index * 20))
     await setup("wrapped paragraph")
     expect(wrapper.find(".comment-markdown").element.style.maxHeight).toBe("120px")
-
-    textRects = () => [rect(100)]
-    deliverResizeToObserved()
-    await settle()
-    expect(wrapper.find(".comment-markdown").element.style.maxHeight).toBe("")
 
     elementRect = () => rect(100, 0, 0)
     textRects = () => []
     deliverResizeToObserved()
     await settle()
-    expect(wrapper.find(".comment-markdown").element.style.maxHeight).toBe("")
+    expect(wrapper.get("[data-comment-opener]").text()).toBe("View more")
 
     elementRect = () => rect(100, 140)
-    textRects = () => Array.from({length: 7}, (_, index) => rect(100 + index * 20))
+    textRects = () => [rect(100)]
     deliverResizeToObserved()
     await settle()
-    expect(wrapper.find(".comment-markdown").element.style.maxHeight).toBe("120px")
+    expect(wrapper.get("[data-comment-opener]").attributes("aria-label")).toBe("Open comment")
   })
 
   it("measures replacement Markdown and image load completion and stops after unmount, using a geometry proxy", async () => {

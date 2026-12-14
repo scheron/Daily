@@ -1,57 +1,54 @@
 <script setup lang="ts">
 import {computed, nextTick, onBeforeUnmount, ref, useTemplateRef, watch} from "vue"
 
+import {useTaskEditorStore} from "@/stores/task-editor"
 import BaseButton from "@/ui/base/BaseButton"
 import BaseCheckbox from "@/ui/base/BaseCheckbox.vue"
 import BaseInput from "@/ui/base/BaseInput.vue"
 import {useSubtaskEditorOpen} from "@/ui/modules/RightPanel/composables/useSubtaskEditorOpen"
 import {getTaskTitle} from "@/ui/modules/RightPanel/utils/getTaskTitle"
 import ConfirmPopup from "@/ui/overlays/ConfirmPopup.vue"
-import {cn} from "@/utils/ui/tailwindcss"
+import {SHORTCUTS_MAP} from "@shared/constants/shortcuts"
+import {acceleratorsMatch} from "@shared/utils/shortcuts/acceleratorsMatch"
+import {formatEventToAccelerator} from "@shared/utils/shortcuts/formatEventToAccelerator"
 
 import type {Subtask} from "@daily/protocol"
 
-const props = defineProps<{subtask?: Subtask}>()
+const props = defineProps<{subtask: Subtask}>()
 
 const emit = defineEmits<{
   setDone: [done: boolean]
   save: [content: string]
-  saveAndContinue: [content: string]
-  cancel: []
   remove: []
   open: []
 }>()
 
+const taskEditorStore = useTaskEditorStore()
+
 const inputRef = useTemplateRef<InstanceType<typeof BaseInput>>("input")
-const isEditing = ref(!props.subtask)
+const isEditing = ref(false)
 const draft = ref("")
 
-const firstLineIndex = computed(() => Math.max(0, props.subtask?.content.split("\n").findIndex((line) => line.trim()) ?? 0))
-const title = computed(() => getTaskTitle(props.subtask?.content ?? ""))
+const isDeleting = computed(() => taskEditorStore.isPendingSubtaskDeleting(props.subtask.id))
+const firstLineIndex = computed(() =>
+  Math.max(
+    0,
+    props.subtask.content.split("\n").findIndex((line) => line.trim()),
+  ),
+)
+const title = computed(() => getTaskTitle(props.subtask.content))
 
 const isSubtaskEditorOpen = useSubtaskEditorOpen()
-
-const rowClass = computed(() => cn("group flex min-h-8 items-center gap-2 px-4 py-1", {"border-base-content/10 border-b": Boolean(props.subtask)}))
 
 function startEditing() {
   isEditing.value = true
 }
 
-function commit(keepAdding = false) {
-  if (!isEditing.value) return
+function commit() {
+  if (!isEditing.value || isDeleting.value) return
   const text = draft.value.trim()
-  if (!props.subtask && keepAdding && text) {
-    draft.value = ""
-    emit("saveAndContinue", text)
-    return
-  }
-
   isEditing.value = false
-  if (!text) {
-    if (!props.subtask) emit("cancel")
-    return
-  }
-  if (!props.subtask) return emit("save", text)
+  if (!text) return
   const lines = props.subtask.content.split("\n")
   if (lines[firstLineIndex.value].trim() === text) return
   lines[firstLineIndex.value] = text
@@ -61,7 +58,11 @@ function commit(keepAdding = false) {
 function cancel() {
   if (!isEditing.value) return
   isEditing.value = false
-  if (!props.subtask) emit("cancel")
+}
+
+function commitOnParentSave(event: KeyboardEvent) {
+  if (!taskEditorStore.isPendingId(props.subtask.id)) return
+  if (acceleratorsMatch(formatEventToAccelerator(event), SHORTCUTS_MAP["editor:save"].accelerator)) commit()
 }
 
 watch(
@@ -69,7 +70,7 @@ watch(
   async (editing) => {
     isSubtaskEditorOpen.value = editing
     if (!editing) return
-    draft.value = props.subtask?.content.split("\n")[firstLineIndex.value].trim() ?? ""
+    draft.value = props.subtask.content.split("\n")[firstLineIndex.value].trim()
     await nextTick()
     inputRef.value?.focus()
   },
@@ -80,32 +81,42 @@ onBeforeUnmount(() => (isSubtaskEditorOpen.value = false))
 </script>
 
 <template>
-  <div :class="rowClass">
+  <div class="border-base-content/10 group flex min-h-8 items-center gap-2 border-b px-4 py-1">
     <BaseCheckbox
-      :model-value="subtask?.done ?? false"
+      :model-value="subtask.done"
       :aria-label="`Done: ${title}`"
+      :disabled="isDeleting"
       class="size-4 shrink-0 rounded-full"
-      @click="subtask && emit('setDone', !subtask.done)"
+      @click="emit('setDone', !subtask.done)"
     />
 
     <BaseInput
       v-if="isEditing"
       ref="input"
       v-model="draft"
+      :readonly="isDeleting"
       bare
       hide-outline
       placeholder="New subtask"
       class="min-w-0 flex-1 text-sm"
-      @keydown.enter.prevent="commit(true)"
+      @keydown="commitOnParentSave"
+      @keydown.enter.prevent="commit"
       @keydown.esc.stop.prevent="cancel"
       @blur="commit()"
     />
 
-    <button v-else v-tooltip="title" type="button" class="min-w-0 flex-1 cursor-text select-text truncate text-left text-sm" @click="startEditing">
+    <button
+      v-else
+      v-tooltip="title"
+      type="button"
+      :disabled="isDeleting"
+      class="min-w-0 flex-1 cursor-text select-text truncate text-left text-sm"
+      @click="startEditing"
+    >
       {{ title }}
     </button>
 
-    <div v-if="subtask && !isEditing" class="flex gap-0.5 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
+    <div v-if="!isEditing" class="flex gap-0.5 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
       <ConfirmPopup
         title="Delete subtask?"
         message="This subtask will be removed."

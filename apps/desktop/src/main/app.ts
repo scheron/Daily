@@ -4,6 +4,7 @@ import {logger, setFileCoordinatorBinaryPath, StorageController} from "@daily/co
 import {APP_CONFIG} from "@daily/protocol"
 
 import {TaskTimersController} from "@main/modules/task-timers/TaskTimersController"
+import {SHOW_ASSISTANT_TASK_CHANNEL} from "@shared/constants/assistant"
 import {createBetterSqliteDriver} from "./utils/database/betterSqliteDriver"
 import {awaitRendererReady} from "./utils/windows/awaitRendererReady"
 import {broadcastToWindows} from "./utils/windows/broadcastToWindows"
@@ -61,6 +62,7 @@ const windows: AppWindows = {
 let storage: StorageController | null = null
 let ai: AIController | null = null
 let taskTimers: TaskTimersController | null = null
+let mainRendererReady: Promise<void> | null = null
 let savedMainWindowState: MainWindowSettings | undefined
 let trayVisibility: ReturnType<typeof setupTrayVisibility> | null = null
 
@@ -157,6 +159,7 @@ async function startDaily() {
   setupAssistantIPC(
     () => windows.assistant,
     (win) => (windows.assistant = win),
+    openTaskInMain,
   )
 
   setupStorageIPC(() => storage)
@@ -222,6 +225,23 @@ async function startDaily() {
   logger.lifecycle(`${APP_CONFIG.name} started`)
 }
 
+async function openTaskInMain(taskId: string) {
+  try {
+    const main = windows.main && !windows.main.isDestroyed() ? windows.main : setupMainWindow(windows)
+    if (mainRendererReady && (await awaitRendererReady(mainRendererReady, 10_000)) === "timed-out") {
+      toastRouter.publish({type: "error", message: "Couldn't open task"})
+      return
+    }
+    if (main.isDestroyed()) return
+    if (!main.isVisible()) main.show()
+    focusWindow(main)
+    main.webContents.send(SHOW_ASSISTANT_TASK_CHANNEL, taskId)
+  } catch (error) {
+    logger.error(logger.CONTEXT.APP, "Could not open Assistant task", error)
+    toastRouter.publish({type: "error", message: "Couldn't open task"})
+  }
+}
+
 function setupMainWindow(windows: AppWindows, options?: {showSplash?: boolean}) {
   const showSplash = options?.showSplash ?? false
 
@@ -230,6 +250,7 @@ function setupMainWindow(windows: AppWindows, options?: {showSplash?: boolean}) 
   toastRouter.trackMainWindow(main)
   trackMainWindowVisibility(main)
   const rendererReady = waitForRendererReady(() => windows.main)
+  mainRendererReady = rendererReady
   if (storage && !IS_DEMO) setupUpdateManager(main, () => storage)
 
   setupMenu(() => main)

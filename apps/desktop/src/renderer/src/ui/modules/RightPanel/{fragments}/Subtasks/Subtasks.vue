@@ -1,26 +1,24 @@
 <script setup lang="ts">
 import {computed, ref} from "vue"
+import {storeToRefs} from "pinia"
 
+import {useTaskEditorStore} from "@/stores/task-editor"
 import BaseButton from "@/ui/base/BaseButton"
 import BaseIcon from "@/ui/base/BaseIcon.vue"
 import {openSubtask} from "@/ui/modules/RightPanel/composables/useSubtaskEditorOpen"
 import {useTaskSubtasks} from "@/ui/modules/RightPanel/composables/useTaskSubtasks"
+import SubtaskDraftItem from "./{fragments}/SubtaskDraftItem"
 import SubtaskItem from "./{fragments}/SubtaskItem.vue"
 
 import type {Subtask} from "@daily/protocol"
 
-const {subtasks, count, addSubtask, updateSubtask, removeSubtask} = useTaskSubtasks()
+const {subtaskDraft} = storeToRefs(useTaskEditorStore())
 
-const isAdding = ref(false)
 const isHidingCompleted = ref(false)
 
+const {subtasks, count, updateSubtask, removeSubtask} = useTaskSubtasks()
 const visibleSubtasks = computed(() => (isHidingCompleted.value ? subtasks.value.filter((subtask) => !subtask.done) : subtasks.value))
 const hideCompletedVariant = computed(() => (isHidingCompleted.value ? "ghost-selected" : "ghost-muted"))
-
-async function add(content: string) {
-  isAdding.value = false
-  await addSubtask(content)
-}
 
 function setSubtaskDone(id: Subtask["id"], done: boolean) {
   void updateSubtask(id, {done})
@@ -35,7 +33,14 @@ function setSubtaskDone(id: Subtask["id"], done: boolean) {
       <span v-if="count" class="bg-base-content/10 text-base-content/60 rounded-full px-2 py-0.5 text-xs font-semibold"
         >{{ count.done }}/{{ count.total }}</span
       >
-      <BaseButton variant="ghost-muted" icon="plus" size="xs" tooltip="Add subtask" @click="isAdding = true" />
+      <BaseButton
+        variant="ghost-muted"
+        icon="plus"
+        size="xs"
+        tooltip="Add subtask"
+        aria-label="Add subtask"
+        @click="subtaskDraft ??= {content: '', saving: false}"
+      />
 
       <div aria-hidden="true" class="flex-1" />
       <BaseButton
@@ -58,6 +63,6 @@ function setSubtaskDone(id: Subtask["id"], done: boolean) {
       @open="openSubtask(subtask.id)"
     />
 
-    <SubtaskItem v-if="isAdding" @save="add" @save-and-continue="addSubtask" @cancel="isAdding = false" />
+    <SubtaskDraftItem v-if="subtaskDraft" />
   </section>
 </template>

@@ -8,6 +8,7 @@ import {Storage} from "@/api"
 import {useTaskRelationsStore} from "@/stores/task-relations"
 import {useTasksStore} from "@/stores/tasks"
 import {usePendingChildren} from "./composables/usePendingChildren"
+import {useSubtaskDraft} from "./composables/useSubtaskDraft"
 import {buildRestPatch} from "./utils/buildRestPatch"
 import {sameIds} from "./utils/sameIds"
 import {shallowEqualDraft} from "./utils/shallowEqualDraft"
@@ -24,15 +25,18 @@ export const useTaskEditorStore = defineStore("taskEditor", () => {
   const editingTaskId = ref<Task["id"] | null>(null)
   let dateExplicitlyCleared = false
   let pendingCommit: Promise<boolean> | null = null
+  let editorGeneration = 0
 
-  const pending = usePendingChildren({draft})
+  const pending = usePendingChildren({draft, editorGeneration: () => editorGeneration})
   const {pendingSubtasks, pendingComments, hasPending, clearPending, writePending} = pending
+  const {subtaskDraft, addSubtask, saveSubtaskDraft} = useSubtaskDraft({editingTaskId, pendingSubtasks, addPendingSubtask: pending.addPendingSubtask})
 
   const isOpen = computed(() => notNull(draft.value))
   const isNew = computed(() => isNull(editingTaskId.value) && notNull(draft.value))
   const isDirty = computed(() => {
     if (!draft.value) return false
-    if (!draftBase.value) return hasContent(draft.value) || hasPending.value
+    if (subtaskDraft.value?.content.trim() || hasPending.value) return true
+    if (!draftBase.value) return hasContent(draft.value)
     return !shallowEqualDraft(draft.value, draftBase.value)
   })
   const editingTask = computed(() => (notNull(editingTaskId.value) ? tasksStore.findTaskById(editingTaskId.value) : null))
@@ -44,9 +48,10 @@ export const useTaskEditorStore = defineStore("taskEditor", () => {
     return relationIdsFor(editingTaskId.value)
   })
 
-  async function open(taskId: Task["id"]) {
-    const task = tasksStore.findTaskById(taskId) ?? (await Storage.getTask(taskId))
+  async function open(target: Task["id"] | Task) {
+    const task = typeof target === "string" ? (tasksStore.findTaskById(target) ?? (await Storage.getTask(target))) : target
     if (!task || notNull(task.deletedAt)) return
+    resetChildren()
     seedFrom(task)
   }
 
@@ -67,7 +72,7 @@ export const useTaskEditorStore = defineStore("taskEditor", () => {
     draftBase.value = null
     editingTaskId.value = null
     dateExplicitlyCleared = false
-    clearPending()
+    resetChildren()
   }
 
   function patch(updates: Partial<TaskDraft>) {
@@ -95,6 +100,7 @@ export const useTaskEditorStore = defineStore("taskEditor", () => {
       clear()
       return
     }
+    resetChildren()
     const base = draftBase.value
     const restored = deepClone(base)
     dateExplicitlyCleared = false
@@ -120,8 +126,8 @@ export const useTaskEditorStore = defineStore("taskEditor", () => {
   }
 
   async function commitAndClose() {
-    const id = editingTaskId.value
-    if ((await commit()) && editingTaskId.value === id && !isDirty.value) clear()
+    const generation = editorGeneration
+    if ((await commit()) && editorGeneration === generation && !isDirty.value) clear()
   }
 
   function clear() {
@@ -129,12 +135,14 @@ export const useTaskEditorStore = defineStore("taskEditor", () => {
     draftBase.value = null
     editingTaskId.value = null
     dateExplicitlyCleared = false
-    clearPending()
+    resetChildren()
   }
 
   async function writeDraft(): Promise<boolean> {
     if (!draft.value) return false
     const next = draft.value
+    const generation = editorGeneration
+    if (subtaskDraft.value && (!(await saveSubtaskDraft()) || draft.value !== next)) return false
 
     if (isNull(editingTaskId.value)) {
       const created = await tasksStore.createTask({
@@ -148,16 +156,19 @@ export const useTaskEditorStore = defineStore("taskEditor", () => {
         milestoneId: next.milestoneId,
       })
 
-      if (!created) return false
+      if (!created || generation !== editorGeneration) return false
 
       if (next.blockedBy.length || next.blocks.length) {
         await taskRelationsStore.setTaskRelations(created.id, {blockedBy: next.blockedBy, blocks: next.blocks})
       }
 
-      await writePending(created.id)
+      if (generation !== editorGeneration) return false
+      const savedChildren = await writePending(created.id)
+      if (generation !== editorGeneration) return false
 
       draftBase.value = deepClone(next)
-      return true
+      editingTaskId.value = created.id
+      return savedChildren
     }
 
     const id = editingTaskId.value
@@ -199,7 +210,7 @@ export const useTaskEditorStore = defineStore("taskEditor", () => {
       await taskRelationsStore.setTaskRelations(id, {blockedBy: next.blockedBy, blocks: next.blocks})
     }
 
-    if (editingTaskId.value !== id || !draft.value) return true
+    if (generation !== editorGeneration || editingTaskId.value !== id || !draft.value) return false
 
     const saved = deepClone(next)
     if (base && next.spentTime !== base.spentTime) {
@@ -210,7 +221,13 @@ export const useTaskEditorStore = defineStore("taskEditor", () => {
       saved.spentTime = draftBase.value?.spentTime ?? next.spentTime
     }
     draftBase.value = saved
-    return true
+    return hasPending.value ? writePending(id) : true
+  }
+
+  function resetChildren() {
+    editorGeneration++
+    subtaskDraft.value = null
+    clearPending()
   }
 
   function seedFrom(task: Task) {
@@ -276,8 +293,13 @@ export const useTaskEditorStore = defineStore("taskEditor", () => {
     isDirty,
     pendingSubtasks,
     pendingComments,
+    pendingSavedSubtaskIds: pending.pendingSavedSubtaskIds,
+    subtaskDraft,
 
+    addSubtask,
+    saveSubtaskDraft,
     isPendingId: pending.isPendingId,
+    isPendingSubtaskDeleting: pending.isPendingSubtaskDeleting,
     addPendingSubtask: pending.addPendingSubtask,
     updatePendingSubtask: pending.updatePendingSubtask,
     removePendingSubtask: pending.removePendingSubtask,

@@ -15,7 +15,14 @@ const MarkdownEditor = defineComponent({
   setup(props, {emit, expose}) {
     expose({focus: () => undefined})
     return () =>
-      h("textarea", {"aria-label": "Markdown content", value: props.content, onInput: (event) => emit("update:content", event.target.value)})
+      h("textarea", {
+        "aria-label": "Markdown content",
+        value: props.content,
+        onInput: (event) => emit("update:content", event.target.value),
+        onKeydown: (event) => {
+          if (event.key === "Escape") event.preventDefault()
+        },
+      })
   },
 })
 
@@ -157,14 +164,14 @@ describe("Comment view in the task panel", () => {
     expect(wrapper.find('[aria-label="Only comments"]').attributes("aria-pressed")).toBe("true")
   })
 
-  it.each(["Back", "Escape"])("restores focus to the same comment opener after %s", async (navigation) => {
+  it.each(["Back", "Escape"])("restores focus to the same comment opener after %s [activity#comment-action-fade]", async (navigation) => {
     await setup()
     const opener = wrapper.find("button[aria-label='Open comment']")
     opener.element.focus()
     await opener.trigger("click")
     wrapper.find("[aria-label='Markdown content']").element.focus()
     if (navigation === "Back") await buttonWithIcon("chevron-left").trigger("click")
-    else window.dispatchEvent(new KeyboardEvent("keydown", {key: "Escape", code: "Escape", cancelable: true}))
+    else await wrapper.get("[aria-label='Markdown content']").trigger("keydown", {key: "Escape", code: "Escape"})
     await flushPromises()
 
     expect(document.activeElement).toBe(opener.element)

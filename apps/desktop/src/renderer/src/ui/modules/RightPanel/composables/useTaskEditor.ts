@@ -84,7 +84,8 @@ export const useTaskEditor = createSharedComposable(() => {
 
   async function commitDraft() {
     if (!canSave.value) return
-    if ((await taskEditorStore.commit()) && taskEditorStore.isNew) taskEditorStore.clear()
+    if (taskEditorStore.isNew) await taskEditorStore.commitAndClose()
+    else await taskEditorStore.commit()
   }
 
   async function commitDraftAndClose() {

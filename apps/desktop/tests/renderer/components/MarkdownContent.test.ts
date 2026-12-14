@@ -93,6 +93,21 @@ describe("MarkdownContent", () => {
     )
   })
 
+  it("counts a rendered image with parentheses in its destination on a deleted task", async () => {
+    const {default: DeletedTaskItem} =
+      await import("../../../src/renderer/src/ui/views/Settings/{fragments}/DeletedTasks/{fragments}/DeletedTaskItem.vue")
+    const content = "![Photo](https://example.com/photo(1).png)\n\n`![Example](example.png)`"
+    wrapper = mount(DeletedTaskItem, {
+      props: {task: makeTask({content})},
+      attachTo: document.body,
+      global: {directives: {tooltip: {}}},
+    })
+    await settle()
+
+    expect(wrapper.get("img").attributes("src")).toBe("https://example.com/photo(1).png")
+    expect(wrapper.get('use[href="#image"]').element.closest("div")?.textContent?.trim()).toBe("1")
+  })
+
   it("mounts_TC-5_a_board_card_a_comment_a_deleted_task_and_a_search_result_with_no_editor_behind_any_of_them", async () => {
     const {default: TaskCard} = await import("../../../src/renderer/src/ui/modules/TaskBoard/{fragments}/TaskCard/TaskCard.vue")
     const {default: CommentItem} = await import("../../../src/renderer/src/ui/modules/RightPanel/{fragments}/Comments/{fragments}/CommentItem")

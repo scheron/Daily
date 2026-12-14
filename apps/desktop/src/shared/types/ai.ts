@@ -26,6 +26,7 @@ export type AIMessage = {
   segments?: AgentMessageSegment[]
   usage?: TokenUsage
   status?: "streaming" | "complete" | "cancelled" | "failed"
+  isFinalReply?: boolean
   error?: string
 }
 

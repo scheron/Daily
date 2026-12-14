@@ -4,17 +4,16 @@ import {useBaseModal} from "@/composables/useBaseModal"
 import {useTaskEditorStore} from "@/stores/task-editor"
 import ConfirmUnsavedModal from "../ConfirmUnsavedModal.vue"
 
-export function useConfirmUnsavedModal() {
+export function useConfirmUnsavedModal({deferDiscard = false} = {}) {
   const taskEditorStore = useTaskEditorStore()
 
-  let {promise, resolve} = withResolvers<boolean>()
-
-  const {show, hide} = useBaseModal("confirm-unsaved")
+  // A deferred discard can keep the editor open while its previous prompt is still fading out.
+  const {show, hide, stack} = useBaseModal(deferDiscard ? undefined : "confirm-unsaved")
 
   function open(): Promise<boolean> {
     if (!taskEditorStore.isDirty) return Promise.resolve(true)
-    ;({promise, resolve} = withResolvers<boolean>())
 
+    const {promise, resolve} = withResolvers<boolean>()
     const canSave = (taskEditorStore.draft?.content.trim().length ?? 0) > 0
 
     show(ConfirmUnsavedModal, {
@@ -22,24 +21,23 @@ export function useConfirmUnsavedModal() {
       onSave: async () => {
         if (!canSave) return
         if (!(await taskEditorStore.commit())) return
-        hide()
-        resolve(true)
+        finish(true)
       },
       onDiscard: () => {
-        taskEditorStore.discard()
-        hide()
-        resolve(true)
+        if (!deferDiscard) taskEditorStore.discard()
+        finish(true)
       },
-      onCancel: close,
-      onClose: close,
+      onCancel: () => finish(false),
+      onClose: () => finish(false),
     })
+    const id = deferDiscard ? stack.value.at(-1)?.id : undefined
 
     return promise
-  }
 
-  function close() {
-    hide()
-    resolve(false)
+    function finish(confirmed: boolean) {
+      hide(id)
+      resolve(confirmed)
+    }
   }
 
   return {open}

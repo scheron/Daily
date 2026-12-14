@@ -27,6 +27,21 @@
   text-overflow: ellipsis;
 }
 
+.slash-command-group-start {
+  position: relative;
+  margin-block-start: 0.7rem;
+  overflow: visible;
+}
+
+.slash-command-group-start::before {
+  position: absolute;
+  inset-block-start: -0.35rem;
+  inset-inline: 0.35rem;
+  border-block-start: 1px solid var(--color-base-300);
+  content: "";
+  pointer-events: none;
+}
+
 .slash-tag-chip {
   display: flex;
   align-items: center;

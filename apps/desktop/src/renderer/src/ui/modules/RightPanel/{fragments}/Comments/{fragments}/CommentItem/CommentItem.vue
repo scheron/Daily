@@ -1,46 +1,74 @@
 <script setup lang="ts">
-import {useTemplateRef} from "vue"
-
-import {toLocaleDateTime, toTime} from "@daily/std"
+import {nextTick, ref, useTemplateRef, watch} from "vue"
 
 import BaseButton from "@/ui/base/BaseButton"
+import BaseIcon from "@/ui/base/BaseIcon.vue"
+import MarkdownContent from "@/ui/common/(misc)/MarkdownContent.vue"
 import ConfirmPopup from "@/ui/overlays/ConfirmPopup.vue"
 import CommentPreview from "./{fragments}/CommentPreview.vue"
 import CommentSourceBadge from "./{fragments}/CommentSourceBadge.vue"
+import ActivityStamp from "../../../ActivityStamp.vue"
 
 import type {TaskComment} from "@daily/protocol"
 
-defineProps<{comment: TaskComment}>()
+const props = defineProps<{comment: TaskComment; full?: boolean}>()
 
-const emit = defineEmits<{open: [event: MouseEvent]; remove: []}>()
+const emit = defineEmits<{open: [row: HTMLElement]; remove: []}>()
 
 const rowRef = useTemplateRef<HTMLDivElement>("row")
+const isClipped = ref(false)
+
+function open() {
+  if (rowRef.value) emit("open", rowRef.value)
+}
 
 function focusClippedContent() {
   rowRef.value?.focus({preventScroll: true})
 }
 
 function focusRow(event: MouseEvent) {
+  if (props.full) return
   const target = event.target as HTMLElement
   if (!target.closest("button, a, [role=img]")) (event.currentTarget as HTMLElement).focus({preventScroll: true})
 }
+
+watch(isClipped, async () => {
+  const row = rowRef.value
+  if (row?.querySelector("[data-comment-opener]") !== document.activeElement) return
+  await nextTick()
+  row?.querySelector<HTMLElement>("[data-comment-opener]")?.focus({preventScroll: true})
+})
 </script>
 
 <template>
-  <div ref="row" class="comment-row group relative py-1" tabindex="0" @click="focusRow">
-    <div class="grid grid-cols-[2rem_20px_minmax(0,1fr)] items-start gap-1.5">
-      <time
-        :datetime="comment.createdAt"
-        :aria-label="toLocaleDateTime(comment.createdAt)"
-        class="text-base-content/50 whitespace-nowrap text-[10px] tabular-nums leading-5"
-      >
-        {{ toTime(comment.createdAt) }}
-      </time>
+  <div
+    ref="row"
+    class="comment-row group relative grid grid-cols-[2rem_20px_minmax(0,1fr)] items-start gap-1.5 py-1"
+    :tabindex="full ? undefined : 0"
+    @click="focusRow"
+  >
+    <ActivityStamp :at="comment.createdAt">
       <CommentSourceBadge :kind="comment.kind" :provider="comment.provider" />
-      <CommentPreview :content="comment.content" class="comment-markdown min-w-0 select-text" @clip-focus="focusClippedContent" />
-    </div>
+    </ActivityStamp>
+    <MarkdownContent v-if="full" :content="comment.content" :minimizable="false" class="comment-markdown min-w-0 select-text" />
+    <CommentPreview
+      v-else
+      :content="comment.content"
+      class="comment-markdown min-w-0 select-text"
+      @clip-focus="focusClippedContent"
+      @clipping-change="isClipped = $event"
+    />
+    <button
+      v-if="!full && isClipped"
+      type="button"
+      data-comment-opener
+      class="text-accent focus-visible-accent col-start-3 flex cursor-pointer items-center gap-0.5 justify-self-start rounded text-xs leading-5 hover:underline"
+      @click="open"
+    >
+      View more <BaseIcon name="chevron-right" class="size-3" aria-hidden="true" />
+    </button>
 
-    <div class="comment-actions">
+    <div v-if="!full" class="comment-actions">
       <ConfirmPopup
         title="Delete comment?"
         message="This comment will be removed."
@@ -55,12 +83,14 @@ function focusRow(event: MouseEvent) {
         </template>
       </ConfirmPopup>
       <BaseButton
+        v-if="!isClipped"
+        data-comment-opener
         variant="primary-ghost"
         icon="chevron-right"
         size="xs"
         tooltip="Open comment"
         aria-label="Open comment"
-        @click="emit('open', $event)"
+        @click="open"
       />
     </div>
   </div>

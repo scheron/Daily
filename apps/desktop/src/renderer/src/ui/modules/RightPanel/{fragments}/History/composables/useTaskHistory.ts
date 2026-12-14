@@ -9,6 +9,8 @@ import {useTasksStore} from "@/stores/tasks"
 import type {TaskEvent} from "@daily/protocol"
 
 export function useTaskHistory() {
+  let request = 0
+
   const storageChangesStore = useStorageChangesStore()
   const tasksStore = useTasksStore()
   const {editingTaskId} = storeToRefs(useTaskEditorStore())
@@ -22,13 +24,19 @@ export function useTaskHistory() {
   const isEmpty = computed(() => events.value.length === 0)
 
   async function revalidate(): Promise<void> {
-    if (!task.value) {
+    const currentRequest = ++request
+    const id = task.value?.id
+    if (!id) {
       events.value = []
       return
     }
-    events.value = await Storage.getTaskHistory(task.value.id)
+    const history = await Storage.getTaskHistory(id)
+    if (request === currentRequest && task.value?.id === id) events.value = history
   }
 
+  watch(editingTaskId, () => {
+    events.value = []
+  })
   watch(signature, revalidate, {immediate: true})
 
   const {off} = storageChangesStore.onStorageDataChanged(revalidate)

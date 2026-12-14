@@ -154,6 +154,35 @@ describe("SubtaskView", () => {
     expect(bridge["subtasks:create"]).toHaveBeenCalledWith("new-task", "first, edited")
   })
 
+  it("edits a failed pending subtask before retrying against the saved parent [task-editor#subtask-draft]", async () => {
+    const {editor} = await setup([], {
+      "subtasks:create": vi
+        .fn()
+        .mockRejectedValueOnce(new Error("boom"))
+        .mockResolvedValue({
+          subtasks: {upserted: [makeSubtask("saved", {taskId: "new-task"})]},
+        }),
+    })
+    wrapper.unmount()
+    editor.openNew({branchId: "main", milestoneId: null})
+    editor.patch({content: "Parent"})
+    editor.addPendingSubtask("First attempt")
+    const {useTasksStore} = await import("@/stores/tasks")
+    useTasksStore().createTask = vi.fn().mockResolvedValue({id: "new-task"})
+    expect(await editor.commit()).toBe(false)
+
+    const {default: SubtaskView} = await import("@/ui/modules/RightPanel/{fragments}/SubtaskView")
+    wrapper = mount(SubtaskView, {props: {subtaskId: editor.pendingSubtasks[0].id}, global: {directives: {tooltip: {}}}})
+    await type("Revised")
+    await settle()
+    expect(editor.pendingSubtasks.map((item) => item.content)).toEqual(["Revised"])
+    expect(await editor.commit()).toBe(true)
+    expect(bridge["subtasks:create"].mock.calls).toEqual([
+      ["new-task", "First attempt"],
+      ["new-task", "Revised"],
+    ])
+  })
+
   it("writes_to_its_own_subtask_when_the_panel_moves_to_another_task", async () => {
     const {editor} = await setup([makeSubtask("a")])
 

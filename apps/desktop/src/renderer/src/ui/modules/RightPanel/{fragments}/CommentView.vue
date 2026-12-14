@@ -5,6 +5,7 @@ import {useTaskCommentsStore} from "@/stores/task-comments"
 import {useTaskEditorStore} from "@/stores/task-editor"
 import BaseButton from "@/ui/base/BaseButton"
 import MarkdownEditor from "@/ui/common/(editors)/MarkdownEditor"
+import {useNestedEditorEscape} from "@/ui/modules/RightPanel/composables/useNestedEditorEscape"
 import {useTaskComments} from "@/ui/modules/RightPanel/composables/useTaskComments"
 import {useTaskEditor} from "@/ui/modules/RightPanel/composables/useTaskEditor"
 import {nestedTarget} from "@/ui/modules/RightPanel/nestedTarget"
@@ -39,6 +40,7 @@ const {localContent} = useTaskEditor()
 const parentTitle = computed(() => getTaskTitle(localContent.value) || "Task")
 
 const {prepareCommentEdit, removeComment} = useTaskComments()
+const onEscape = useNestedEditorEscape()
 
 function back() {
   void flush()
@@ -111,7 +113,7 @@ onBeforeUnmount(() => void flush())
 </script>
 
 <template>
-  <div class="flex min-h-0 flex-1 flex-col">
+  <div class="flex min-h-0 flex-1 flex-col" @keydown.esc.capture.exact="onEscape">
     <div class="h-toolbar flex shrink-0 items-center gap-2 px-4" style="-webkit-app-region: no-drag">
       <BaseButton class="min-w-0 shrink" variant="ghost" icon="chevron-left" size="sm" tooltip="Back (Esc)" @click="back">
         <span class="truncate">{{ parentTitle }}</span>

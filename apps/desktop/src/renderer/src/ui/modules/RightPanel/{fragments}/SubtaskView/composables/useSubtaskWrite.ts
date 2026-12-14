@@ -17,6 +17,7 @@ export function useSubtaskWrite(subtaskId: Subtask["id"]) {
   const taskId = taskEditorStore.editingTaskId
   const targetId = ref(subtaskId)
   const subtask = computed(() => subtasks.value.find((item) => item.id === targetId.value))
+  const isDeleting = computed(() => taskEditorStore.isPendingSubtaskDeleting(targetId.value))
   const content = ref(subtask.value?.content ?? "")
   let pending: string | null = null
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -27,17 +28,23 @@ export function useSubtaskWrite(subtaskId: Subtask["id"]) {
   let unmounted = false
   let lastDone = subtask.value?.done ?? false
 
-  watch(subtask, (item) => {
+  watch(subtask, (item, previous) => {
     if (item) lastDone = item.done
+    else if (previous && taskEditorStore.isPendingId(previous.id) && openedSubtaskId.value === previous.id) openedSubtaskId.value = null
   })
 
   function onContentChange(next: string) {
+    const id = targetId.value
+    if (taskEditorStore.isPendingId(id)) {
+      if (leaving || isDeleting.value) return
+      if (!next.trim() || taskEditorStore.updatePendingSubtask(id, {content: next})) content.value = next
+      return
+    }
     content.value = next
     if (leaving || !next.trim()) return
     pending = next
     clearTimeout(timer)
-    if (taskEditorStore.isPendingId(targetId.value)) void flush()
-    else timer = setTimeout(flush, WRITE_DELAY_MS)
+    timer = setTimeout(flush, WRITE_DELAY_MS)
   }
 
   function flush(): Promise<boolean> {
@@ -57,7 +64,8 @@ export function useSubtaskWrite(subtaskId: Subtask["id"]) {
   async function run(updates: {content?: string; done?: boolean}): Promise<boolean> {
     if (removed) return false
     const id = targetId.value
-    if (!taskId || unmounted || subtasksStore.subtasksOf(taskId).some((item) => item.id === id)) return updateSubtask(id, updates)
+    if (!taskId || unmounted || taskEditorStore.isPendingId(id) || subtasksStore.subtasksOf(taskId).some((item) => item.id === id))
+      return updateSubtask(id, updates)
 
     const text = (updates.content ?? content.value).trim()
     if (!text) return false
@@ -69,7 +77,7 @@ export function useSubtaskWrite(subtaskId: Subtask["id"]) {
   }
 
   function toggleDone() {
-    if (leaving) return
+    if (leaving || isDeleting.value) return
     void enqueue(() => run({done: !subtask.value?.done}))
   }
 
@@ -98,5 +106,5 @@ export function useSubtaskWrite(subtaskId: Subtask["id"]) {
     void flush()
   })
 
-  return {content, subtask, onContentChange, flush, toggleDone, remove, startMakeTask}
+  return {content, subtask, isDeleting, onContentChange, flush, toggleDone, remove, startMakeTask}
 }

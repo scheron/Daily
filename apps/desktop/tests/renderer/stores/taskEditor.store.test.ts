@@ -259,10 +259,13 @@ describe("taskEditorStore — commit", () => {
     expect(editor.isDirty).toBe(false)
   })
 
-  it("commitAndClose commits then clears", async () => {
+  it.each(["existing", "new"])("commitAndClose closes the %s task after saving", async (kind) => {
     const {tasks, editor} = await setupStores()
-    tasks.findTaskById = vi.fn().mockReturnValue(makeTask({content: "before"}))
-    await editor.open("task-1")
+    if (kind === "new") editor.openNew({branchId: "main", milestoneId: null})
+    else {
+      tasks.findTaskById = vi.fn().mockReturnValue(makeTask({content: "before"}))
+      await editor.open("task-1")
+    }
     editor.patch({content: "after"})
 
     await editor.commitAndClose()
@@ -633,7 +636,7 @@ describe("taskEditorStore — pending subtasks and comments", () => {
     })
     window.BridgeIPC["subtasks:update"] = vi.fn(async (id, updates) => {
       calls.push(["done", id, updates])
-      return {}
+      return {subtasks: {upserted: [{id, ...updates}]}}
     })
     window.BridgeIPC["comments:create"] = vi.fn(async (taskId, content) => {
       calls.push(["com", taskId, content])
@@ -701,5 +704,135 @@ describe("taskEditorStore — pending subtasks and comments", () => {
 
     expect(created).toEqual(["a", "late"])
     expect(editor.pendingSubtasks).toEqual([])
+  })
+
+  it("retries a failed subtask after parent save without recreating the parent or successful subtasks [task-editor#subtask-draft]", async () => {
+    const {editor, tasks} = await setupStores()
+    const createSubtask = vi.fn(async (_taskId, content) => ({subtasks: {upserted: [{id: content}]}}))
+    window.BridgeIPC["subtasks:create"] = createSubtask.mockRejectedValueOnce(new Error("boom"))
+    editor.openNew({branchId: "main", milestoneId: null})
+    editor.patch({content: "Parent"})
+    editor.addPendingSubtask("Try again")
+    editor.addPendingSubtask("Save this")
+
+    expect(await editor.commit()).toBe(false)
+    expect(editor.editingTaskId).toBe("new-task")
+    expect(editor.isDirty).toBe(true)
+    expect(editor.pendingSubtasks.map((item) => item.content)).toEqual(["Try again"])
+    expect(await editor.commit()).toBe(true)
+    expect(tasks.createTask).toHaveBeenCalledTimes(1)
+    expect(createSubtask.mock.calls).toEqual([
+      ["new-task", "Try again"],
+      ["new-task", "Save this"],
+      ["new-task", "Try again"],
+    ])
+    expect(editor.pendingSubtasks).toEqual([])
+  })
+
+  it("retries a failed completion on the already created subtask [task-editor#subtask-draft]", async () => {
+    const {editor} = await setupStores()
+    const createSubtask = vi.fn().mockResolvedValue({subtasks: {upserted: [{id: "saved-child"}]}})
+    const updateSubtask = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("boom"))
+      .mockResolvedValue({subtasks: {upserted: [{id: "saved-child", done: true}]}})
+    window.BridgeIPC["subtasks:create"] = createSubtask
+    window.BridgeIPC["subtasks:update"] = updateSubtask
+    editor.openNew({branchId: "main", milestoneId: null})
+    editor.patch({content: "Parent"})
+    editor.addPendingSubtask("Child")
+    const id = editor.pendingSubtasks[0].id
+    editor.updatePendingSubtask(id, {done: true})
+
+    expect(await editor.commit()).toBe(false)
+    expect(editor.isDirty).toBe(true)
+    expect(editor.pendingSubtasks).toEqual([expect.objectContaining({id, done: true})])
+    editor.updatePendingSubtask(id, {content: "Revised child"})
+    expect(await editor.commit()).toBe(true)
+
+    expect(createSubtask).toHaveBeenCalledExactlyOnceWith("new-task", "Child")
+    expect(updateSubtask.mock.calls).toEqual([
+      ["saved-child", {done: true}],
+      ["saved-child", {content: "Revised child", done: true}],
+    ])
+    expect(editor.isDirty).toBe(false)
+  })
+
+  it.each([
+    ["retries an unchanged failed deletion", false],
+    ["saves a rename in place of a failed deletion", true],
+  ])("%s on the next save [task-editor#subtask-draft]", async (_label, rename) => {
+    const {editor} = await setupStores()
+    const creating = Promise.withResolvers()
+    const deleting = Promise.withResolvers()
+    const createSubtask = vi.fn(() => creating.promise)
+    const deleteSubtask = vi
+      .fn()
+      .mockImplementationOnce(() => deleting.promise)
+      .mockResolvedValue({subtasks: {removed: ["saved-child"]}})
+    const updateSubtask = vi.fn().mockResolvedValue({subtasks: {upserted: [{id: "saved-child", content: "Renamed child"}]}})
+    window.BridgeIPC["subtasks:create"] = createSubtask
+    window.BridgeIPC["subtasks:delete"] = deleteSubtask
+    window.BridgeIPC["subtasks:update"] = updateSubtask
+    editor.openNew({branchId: "main"})
+    editor.patch({content: "Parent"})
+    editor.addPendingSubtask("Child")
+    const id = editor.pendingSubtasks[0].id
+
+    const save = editor.commit()
+    await vi.waitFor(() => expect(createSubtask).toHaveBeenCalled())
+    const removalFinished = vi.fn()
+    const remove = editor.removePendingSubtask(id).then(removalFinished)
+    creating.resolve({subtasks: {upserted: [{id: "saved-child"}]}})
+    await vi.waitFor(() => expect(deleteSubtask).toHaveBeenCalled())
+    expect(removalFinished).not.toHaveBeenCalled()
+    expect(editor.pendingSubtasks.map((item) => item.id)).toEqual([id])
+    expect(editor.updatePendingSubtask(id, {content: "Still deleting"})).toBe(false)
+
+    deleting.reject(new Error("boom"))
+    await remove
+    expect(removalFinished).toHaveBeenCalledWith(false)
+    expect(await save).toBe(false)
+    expect(editor.isDirty).toBe(true)
+    expect(editor.pendingSavedSubtaskIds).toEqual(new Set(["saved-child"]))
+    if (rename) expect(editor.updatePendingSubtask(id, {content: "Renamed child"})).toBe(true)
+
+    expect(await editor.commit()).toBe(true)
+    expect(updateSubtask.mock.calls).toEqual(rename ? [["saved-child", {content: "Renamed child"}]] : [])
+    expect(deleteSubtask.mock.calls).toEqual(rename ? [["saved-child"]] : [["saved-child"], ["saved-child"]])
+    expect(createSubtask).toHaveBeenCalledTimes(1)
+    expect(editor.pendingSubtasks).toEqual([])
+    expect(editor.isDirty).toBe(false)
+  })
+
+  it("uses the last stored values when editing after a failed deletion [task-editor#subtask-draft]", async () => {
+    const {editor} = await setupStores()
+    const completing = Promise.withResolvers()
+    const updateSubtask = vi
+      .fn()
+      .mockImplementationOnce(() => completing.promise)
+      .mockResolvedValue({subtasks: {upserted: [{id: "saved-child", done: false}]}})
+    window.BridgeIPC["subtasks:create"] = vi.fn().mockResolvedValue({subtasks: {upserted: [{id: "saved-child"}]}})
+    window.BridgeIPC["subtasks:update"] = updateSubtask
+    window.BridgeIPC["subtasks:delete"] = vi.fn().mockRejectedValue(new Error("boom"))
+    editor.openNew({branchId: "main"})
+    editor.patch({content: "Parent"})
+    editor.addPendingSubtask("Child")
+    const id = editor.pendingSubtasks[0].id
+    editor.updatePendingSubtask(id, {done: true})
+
+    const save = editor.commit()
+    await vi.waitFor(() => expect(updateSubtask).toHaveBeenCalledExactlyOnceWith("saved-child", {done: true}))
+    const remove = editor.removePendingSubtask(id)
+    completing.resolve({subtasks: {upserted: [{id: "saved-child", done: true}]}})
+    expect(await remove).toBe(false)
+    expect(await save).toBe(false)
+
+    expect(editor.updatePendingSubtask(id, {done: false})).toBe(true)
+    expect(await editor.commit()).toBe(true)
+    expect(updateSubtask.mock.calls).toEqual([
+      ["saved-child", {done: true}],
+      ["saved-child", {done: false}],
+    ])
   })
 })

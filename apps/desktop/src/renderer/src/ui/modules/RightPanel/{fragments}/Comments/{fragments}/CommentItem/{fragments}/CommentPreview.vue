@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {computed, onBeforeUnmount, onMounted, ref, useTemplateRef} from "vue"
+import {computed, onBeforeUnmount, onMounted, ref, useTemplateRef, watch} from "vue"
 
 import MarkdownContent from "@/ui/common/(misc)/MarkdownContent.vue"
 import {cn} from "@/utils/ui/tailwindcss"
@@ -7,7 +7,7 @@ import {cn} from "@/utils/ui/tailwindcss"
 type RenderedLine = {top: number; bottom: number}
 
 defineProps<{content: string}>()
-const emit = defineEmits<{"clip-focus": []}>()
+const emit = defineEmits<{"clip-focus": []; "clipping-change": [clipped: boolean]}>()
 
 let frame = 0
 let disposed = false
@@ -21,11 +21,12 @@ const viewportRef = useTemplateRef<HTMLDivElement>("viewport")
 const renderedRef = useTemplateRef<HTMLDivElement>("rendered")
 const clip = ref<{height: number; fadeHeight: number} | null>(null)
 
+const isClipped = computed(() => clip.value !== null)
 const previewStyle = computed(() =>
   clip.value ? {maxHeight: `${clip.value.height}px`, "--comment-fade-height": `${clip.value.fadeHeight}px`} : null,
 )
 
-const viewportClass = computed(() => cn("comment-preview", {"is-clipped": clip.value !== null}))
+const viewportClass = computed(() => cn("comment-preview", {"is-clipped": isClipped.value}))
 
 function queueMeasurement() {
   if (disposed || frame) return
@@ -43,11 +44,12 @@ function measure() {
     measuredContent = content
     if (content) resizeObserver?.observe(content)
   }
-  if (!viewport || !content || viewport.getBoundingClientRect().width === 0) {
+  if (!viewport || !content) {
     clip.value = null
     syncFocusability(content, null)
     return
   }
+  if (viewport.getBoundingClientRect().width === 0) return
 
   const lines = readLines(content)
   const last = lines[5]
@@ -128,6 +130,8 @@ function readLines(content: HTMLElement): RenderedLine[] {
   }
   return lines
 }
+
+watch(isClipped, (clipped) => emit("clipping-change", clipped))
 
 onMounted(() => {
   resizeObserver = new ResizeObserver(queueMeasurement)

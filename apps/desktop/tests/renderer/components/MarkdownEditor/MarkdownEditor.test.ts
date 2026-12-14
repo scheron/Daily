@@ -16,6 +16,7 @@ vi.mock("../../../../src/renderer/src/ui/common/(editors)/MarkdownEditor/utils/u
 
 const fileMarkdown = "![shot =240x120](daily://file/DF-shot)"
 const task = makeTask({id: "__draft__", status: "backlog", content: "", scheduled: null})
+const formattedHeading = "## **Bold** *italic* [Guide](https://example.com/guide)\n\n**Adjacent**"
 
 function dispatchImageEvent(
   type: "drop" | "paste" | "dragover",
@@ -93,13 +94,111 @@ describe("MarkdownEditor", () => {
     expect(document.querySelector('[role="listbox"][aria-label="Slash commands"]')).toBeNull()
     editor.commands.deleteRange({from: 1, to: 2})
     expect(editor.state.doc.textContent).toBe("")
-    typeText(editor, "/")
-    await vi.waitFor(() => expect(document.querySelector('[role="option"][aria-selected="true"]')?.textContent?.trim()).toBe("Divider"))
-    pressKey(editor, "n", {ctrlKey: true})
+    typeText(editor, "/heading")
     await vi.waitFor(() => expect(document.querySelector('[role="option"][aria-selected="true"]')?.textContent?.trim()).toBe("Heading 1"))
+    pressKey(editor, "n", {ctrlKey: true})
+    await vi.waitFor(() => expect(document.querySelector('[role="option"][aria-selected="true"]')?.textContent?.trim()).toBe("Heading 2"))
     typeText(editor, "zzz")
     await vi.waitFor(() => expect(document.querySelector('[role="listbox"][aria-label="Slash commands"]')).toBeNull())
-    expect(editor.state.doc.textContent).toBe("/zzz")
+    expect(editor.state.doc.textContent).toBe("/headingzzz")
+  })
+
+  it("separates visible slash groups without adding keyboard stops [markdown-editor#slash-menu-groups] (layout proxy)", async () => {
+    const {editor} = await mountEditor("", {task})
+    const groupStarts = () => [...document.querySelectorAll(".slash-command-group-start")].map((row) => row.textContent?.trim())
+    const selected = () => document.querySelector('[role="option"][aria-selected="true"]')?.textContent?.trim()
+
+    typeText(editor, "/")
+    await vi.waitFor(() => expect(selected()).toBeDefined())
+    expect(groupStarts()).toEqual(["Paragraph", "Bullet List", "Divider"])
+
+    typeText(editor, "bu")
+    await vi.waitFor(() => expect(selected()).toBe("Bullet List"))
+    expect(groupStarts()).toEqual([])
+
+    editor.commands.deleteRange({from: 3, to: 4})
+    await vi.waitFor(() => expect(selected()).toBe("Code Block"))
+    expect(groupStarts()).toEqual(["Bullet List", "Table"])
+    pressKey(editor, "ArrowDown")
+    await vi.waitFor(() => expect(selected()).toBe("Bullet List"))
+    pressKey(editor, "Enter")
+    expect(editor.state.doc.firstChild?.type.name).toBe("bulletList")
+    expect(editor.state.doc.textContent).toBe("")
+  })
+
+  it.each([
+    ["Paragraph", "/para", "**Bold** *italic* [Guide](https://example.com/guide)\n\n**Adjacent**"],
+    ["Clear Formatting", "/clear", "Bold italic Guide\n\n**Adjacent**"],
+  ])("%s converts only the current heading in one edit [markdown-editor#block-formatting]", async (label, query, expected) => {
+    const {wrapper, editor} = await mountEditor(formattedHeading)
+    editor.commands.setTextSelection(6)
+    typeText(editor, query)
+    await vi.waitFor(() => expect(document.querySelector('[role="option"][aria-selected="true"]')?.textContent?.trim()).toBe(label))
+    const emittedBeforePick = wrapper.emitted("update:content")?.length ?? 0
+
+    pressKey(editor, "Enter")
+
+    expect(wrapper.emitted("update:content")?.slice(emittedBeforePick)).toEqual([[expected]])
+  })
+
+  it.each([
+    ["Paragraph", "/para", "- **Before**\n- **Here**\n- **After**", "- **Before**\n\n**Here**\n\n- **After**"],
+    ["Clear Formatting", "/clear", "> **Before**\n>\n> **Here**\n>\n> **After**", "> **Before**\n\nHere\n\n> **After**"],
+    ["Paragraph", "/para", "- **Before**\n  - **Here**\n  - **Next**", "- **Before**\n\n  **Here**\n  - **Next**"],
+    ["Clear Formatting", "/clear", "7. **Before**\n8. **Here**\n9. **After**", "7. **Before**\n\nHere\n\n9. **After**"],
+  ])("%s lifts only the current block out of its wrapper [markdown-editor#block-formatting]", async (label, query, source, expected) => {
+    const {editor, lastMarkdown} = await mountEditor(source)
+    editor.state.doc.descendants((node, pos) => {
+      if (node.isText && node.text === "Here") editor.commands.setTextSelection(pos)
+    })
+    typeText(editor, query)
+    await vi.waitFor(() => expect(document.querySelector('[role="option"][aria-selected="true"]')?.textContent?.trim()).toBe(label))
+
+    pressKey(editor, "Enter")
+
+    expect(lastMarkdown()).toBe(expected)
+  })
+
+  it("clears the first paragraph while keeping its checked continuation item [markdown-editor#block-formatting]", async () => {
+    const {editor, lastMarkdown} = await mountEditor(
+      "**Above**\n\n- [ ] **Before**\n- [x] **Here**\n\n  **Continuation**\n- [ ] **After**\n\n**Below**",
+    )
+    editor.state.doc.descendants((node, pos) => {
+      if (node.isText && node.text === "Here") editor.commands.setTextSelection(pos)
+    })
+    expect(editor.state.selection.$from.node(-1)).toMatchObject({attrs: {checked: true}, childCount: 2})
+    expect(editor.state.selection.$from.node(-1).lastChild?.type.name).toBe("paragraph")
+    typeText(editor, "/clear")
+    await vi.waitFor(() => expect(document.querySelector('[role="option"][aria-selected="true"]')?.textContent?.trim()).toBe("Clear Formatting"))
+
+    pressKey(editor, "Enter")
+
+    expect(lastMarkdown()).toBe("**Above**\n\n- [ ] **Before**\n\nHere\n\n- [x] **Continuation**\n- [ ] **After**\n\n**Below**")
+  })
+
+  it("keeps a nested list attached to its required first paragraph [markdown-editor#block-formatting]", async () => {
+    const {editor, lastMarkdown} = await mountEditor("- **Here**\n  - **Nested**\n- **After**")
+    editor.commands.setTextSelection(3)
+    typeText(editor, "/clear")
+    await vi.waitFor(() => expect(document.querySelector('[role="option"][aria-selected="true"]')?.textContent?.trim()).toBe("Clear Formatting"))
+
+    pressKey(editor, "Enter")
+
+    expect(lastMarkdown()).toBe("- Here\n  - **Nested**\n- **After**")
+  })
+
+  it.each([
+    [5, "## Bold *italic* [Guide](https://example.com/guide)\n\n**Adjacent**"],
+    [18, "## Bold italic Guide\n\n**Adjacent**"],
+  ])("clears marks within a toolbar selection ending at %i and keeps the heading [markdown-editor#block-formatting]", async (to, expected) => {
+    const {editor, lastMarkdown} = await mountEditor(formattedHeading)
+    editor.view.focus()
+    editor.commands.setTextSelection({from: 1, to})
+    const clearButton = () => document.querySelector<HTMLButtonElement>('button[aria-label="Clear formatting"]')
+    await vi.waitFor(() => expect(clearButton()).not.toBeNull())
+    clearButton()?.click()
+
+    expect(lastMarkdown()).toBe(expected)
   })
 
   it("applies a clicked completion without losing the editor keyboard focus", async () => {

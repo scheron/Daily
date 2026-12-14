@@ -15,6 +15,7 @@ import {useSearchModal} from "@/ui/overlays/SearchModal"
 import UpdateBanner from "@/ui/overlays/UpdateBanner.vue"
 import WhatsNewBanner from "@/ui/overlays/WhatsNewBanner"
 import {usePanelSize} from "./composables/usePanelSize"
+import {watchAssistantTaskLinks} from "./composables/watchAssistantTaskLinks"
 import MainDragIndicator from "./{fragments}/MainDragIndicator"
 
 const uiStore = useUiStore()
@@ -28,6 +29,8 @@ useThemeStore()
 const confirmUnsavedModal = useConfirmUnsavedModal()
 const searchModal = useSearchModal()
 const {size: rightWidth, setSize: setRightWidth} = usePanelSize()
+
+watchAssistantTaskLinks()
 
 window.BridgeIPC["shortcut:tasks:create"](() => onCreateTask())
 window.BridgeIPC["shortcut:ui:open-search-panel"](() => searchModal.toggle())

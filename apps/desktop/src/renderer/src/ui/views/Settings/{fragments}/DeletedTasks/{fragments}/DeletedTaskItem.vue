@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import {computed} from "vue"
+import {Lexer, walkTokens} from "marked"
 
 import {sortTags} from "@daily/protocol"
 import {toDateLabel, toDurationLabel} from "@daily/std"
 
 import {Storage} from "@/api"
 import {toasts} from "@/composables/useToasts"
-import {MARKDOWN_IMAGE_REGEX} from "@/constants/regex"
 import BaseButton from "@/ui/base/BaseButton"
 import BaseIcon from "@/ui/base/BaseIcon.vue"
 import MarkdownContent from "@/ui/common/(misc)/MarkdownContent.vue"
@@ -19,7 +19,15 @@ const props = defineProps<{task: Task}>()
 const emit = defineEmits<{restore: [task: Task]}>()
 
 const sortedTags = computed(() => sortTags(props.task.tags))
-const imageCount = computed(() => props.task.content.match(MARKDOWN_IMAGE_REGEX)?.length ?? 0)
+const imageCount = computed(() => {
+  let count = 0
+  walkTokens(Lexer.lex(props.task.content), (token) => {
+    if (token.type !== "image") return
+    count++
+    token.tokens = []
+  })
+  return count
+})
 const dateLabel = computed(() => (props.task.scheduled ? toDateLabel(props.task.scheduled.date) : "No date"))
 const spentLabel = computed(() => (props.task.spentTime > 0 ? toDurationLabel(props.task.spentTime) : ""))
 

@@ -1,10 +1,13 @@
 <script setup lang="ts">
 import {computed, nextTick, ref, useTemplateRef, watch} from "vue"
 import {useEventListener} from "@vueuse/core"
+import {storeToRefs} from "pinia"
 
 import {watchFocusTrap} from "@/composables/watchFocusTrap"
+import {useTaskEditorStore} from "@/stores/task-editor"
 import {useEditorShortcuts} from "./composables/useEditorShortcuts"
 import {openedSubtaskId} from "./composables/useSubtaskEditorOpen"
+import {useTaskActivity} from "./composables/useTaskActivity"
 import {useTaskEditor} from "./composables/useTaskEditor"
 import {animatePanel} from "./utils/animatePanel"
 import {getTaskTitle} from "./utils/getTaskTitle"
@@ -22,6 +25,8 @@ const props = defineProps<{width: number}>()
 
 let savedScrollTop = 0
 
+const {subtaskDraft} = storeToRefs(useTaskEditorStore())
+
 const panelRef = useTemplateRef<HTMLElement>("panel")
 const scrollerRef = useTemplateRef<HTMLElement>("scroller")
 const isFirstLineOut = ref(false)
@@ -30,6 +35,7 @@ const panelStyle = computed(() => ({width: `${props.width}px`}))
 const surfaceStyle = computed(() => ({width: `${props.width - 8}px`}))
 
 const {isOpen, activeTask, isNew, editingTaskId, localContent} = useTaskEditor()
+const activity = useTaskActivity()
 
 const toolbarTitle = computed(() => (isFirstLineOut.value ? getTaskTitle(localContent.value) : ""))
 
@@ -60,6 +66,10 @@ watch([editingTaskId, isNew], () => {
   scrollerRef.value?.scrollTo({top: 0})
 })
 
+watch(subtaskDraft, (draft) => {
+  if (!draft && nestedTarget.value?.kind === "subtask-draft") nestedTarget.value = null
+})
+
 watch(nestedTarget, async (id, previous) => {
   if (id && !previous) savedScrollTop = scrollerRef.value?.scrollTop ?? 0
   if (id || !previous) return
@@ -84,14 +94,18 @@ watch(isOpen, async (open) => {
           <template v-if="activeTask">
             <SubtaskView v-if="openedSubtaskId" :key="editingTaskId ?? 'new'" :subtask-id="openedSubtaskId" />
 
+            <SubtaskView v-else-if="nestedTarget?.kind === 'subtask-draft' && subtaskDraft" key="draft" />
+
             <CommentView v-else-if="nestedTarget?.kind === 'comment'" :key="nestedTarget.id" :comment-id="nestedTarget.id" />
+
+            <Comments v-else-if="nestedTarget?.kind === 'activity'" :activity="activity" full />
 
             <div v-show="!nestedTarget" ref="scroller" class="min-h-0 flex-1 overflow-y-auto">
               <div class="flex min-h-full flex-col">
                 <Details :task="activeTask" />
                 <Editor />
                 <Subtasks />
-                <Comments />
+                <Comments :activity="activity" />
               </div>
             </div>
 

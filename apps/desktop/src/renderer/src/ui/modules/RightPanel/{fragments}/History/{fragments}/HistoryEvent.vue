@@ -2,7 +2,6 @@
 import {computed} from "vue"
 
 import {NO_PROJECT_ID} from "@daily/protocol"
-import {toLocaleDateTime, toTime} from "@daily/std"
 
 import {TASK_COLUMNS} from "@/constants/ui"
 import {useBranchesStore} from "@/stores/branches"
@@ -13,6 +12,7 @@ import {getPriorityLevel} from "@/utils/priority/getPriorityLevel"
 import {getProjectName} from "@/utils/projects/getProjectName"
 import {cn} from "@/utils/ui/tailwindcss"
 import {toActivityDateLabel} from "../../../utils/toActivityDateLabel"
+import ActivityStamp from "../../ActivityStamp.vue"
 
 import type {IconName} from "@/types/icons"
 import type {Branch, TaskEvent, TaskEventType, TaskPriority, TaskStatus} from "@daily/protocol"
@@ -101,18 +101,13 @@ function dateEndpoint(date: TaskEvent["fromDate"]): EventEndpoint {
 
 <template>
   <div class="history-row relative grid grid-cols-[2rem_20px_minmax(0,1fr)] items-start gap-1.5 py-1" tabindex="0">
-    <time
-      :datetime="event.createdAt"
-      :aria-label="toLocaleDateTime(event.createdAt)"
-      class="text-base-content/50 whitespace-nowrap text-[10px] tabular-nums leading-5"
-    >
-      {{ toTime(event.createdAt) }}
-    </time>
-    <div :class="markerClass" v-bind="markerAttrs">
-      <BaseIcon v-if="event.kind === 'agent'" name="logo" class="size-3.5" />
-      <AgentIcon v-else-if="event.kind === 'mcp'" :name="event.provider ?? ''" class="size-3.5" />
-      <BaseIcon v-else :name="metadata.icon" class="size-3.5" />
-    </div>
+    <ActivityStamp :at="event.createdAt">
+      <div :class="markerClass" v-bind="markerAttrs">
+        <BaseIcon v-if="event.kind === 'agent'" name="logo" class="size-3.5" />
+        <AgentIcon v-else-if="event.kind === 'mcp'" :name="event.provider ?? ''" class="size-3.5" />
+        <BaseIcon v-else :name="metadata.icon" class="size-3.5" />
+      </div>
+    </ActivityStamp>
 
     <span class="min-w-0 text-xs leading-5">
       <template v-if="transition">

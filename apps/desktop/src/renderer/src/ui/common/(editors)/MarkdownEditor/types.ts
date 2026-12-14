@@ -1,7 +1,7 @@
 import type {IconName} from "@/types/icons"
 import type {SlashMenu} from "@/ui/common/(misc)/SlashCommandRows"
 
-type NestedItem = Omit<SlashMenu["rows"][number], "tone"> & {apply: () => void}
+type NestedItem = Omit<SlashMenu["rows"][number], "tone" | "separatorBefore"> & {apply: () => void}
 
 export type NestedCommand = {
   label: string

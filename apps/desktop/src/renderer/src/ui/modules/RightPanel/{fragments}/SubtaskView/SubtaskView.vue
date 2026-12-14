@@ -5,8 +5,10 @@ import {useTaskEditorStore} from "@/stores/task-editor"
 import BaseButton from "@/ui/base/BaseButton"
 import BaseCheckbox from "@/ui/base/BaseCheckbox.vue"
 import MarkdownEditor from "@/ui/common/(editors)/MarkdownEditor"
+import {useNestedEditorEscape} from "@/ui/modules/RightPanel/composables/useNestedEditorEscape"
 import {openedSubtaskId} from "@/ui/modules/RightPanel/composables/useSubtaskEditorOpen"
 import {useTaskEditor} from "@/ui/modules/RightPanel/composables/useTaskEditor"
+import {nestedTarget} from "@/ui/modules/RightPanel/nestedTarget"
 import {getTaskTitle} from "@/ui/modules/RightPanel/utils/getTaskTitle"
 import ConfirmPopup from "@/ui/overlays/ConfirmPopup.vue"
 import {useConfirmUnsavedModal} from "@/ui/overlays/ConfirmUnsavedModal"
@@ -14,30 +16,42 @@ import {useSubtaskWrite} from "./composables/useSubtaskWrite"
 
 import type {Subtask} from "@daily/protocol"
 
-const props = defineProps<{subtaskId: Subtask["id"]}>()
+const props = defineProps<{subtaskId?: Subtask["id"]}>()
 
 const taskEditorStore = useTaskEditorStore()
-const {localContent} = useTaskEditor()
-const {content, subtask, onContentChange, flush, toggleDone, remove, startMakeTask} = useSubtaskWrite(props.subtaskId)
-const {open: confirmLeaveIfDirty} = useConfirmUnsavedModal()
-
 const editorRef = useTemplateRef<InstanceType<typeof MarkdownEditor>>("editor")
 
+const {localContent} = useTaskEditor()
+const saved = props.subtaskId ? useSubtaskWrite(props.subtaskId) : null
+const {open: confirmLeaveIfDirty} = useConfirmUnsavedModal()
+
 const parentTitle = computed(() => getTaskTitle(localContent.value) || "Task")
+const content = computed(() => saved?.content.value ?? taskEditorStore.subtaskDraft?.content ?? "")
+
+const onEscape = useNestedEditorEscape()
+
+function onContentChange(next: string) {
+  if (saved) saved.onContentChange(next)
+  else if (taskEditorStore.subtaskDraft && !taskEditorStore.subtaskDraft.saving) taskEditorStore.subtaskDraft.content = next
+}
 
 function back() {
-  void flush()
-  openedSubtaskId.value = null
+  if (saved) {
+    void saved.flush()
+    openedSubtaskId.value = null
+  } else {
+    nestedTarget.value = null
+  }
 }
 
 async function onDelete() {
-  if (await remove()) openedSubtaskId.value = null
+  if (await saved?.remove()) openedSubtaskId.value = null
 }
 
 async function onMakeTask() {
-  if (!(await flush())) return
+  if (!saved || !(await saved.flush())) return
   if (!(await confirmLeaveIfDirty())) return
-  const task = await startMakeTask()
+  const task = await saved.startMakeTask()
   if (!task) return
   openedSubtaskId.value = null
   await taskEditorStore.open(task.id)
@@ -50,16 +64,16 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div class="flex min-h-0 flex-1 flex-col">
+  <div class="flex min-h-0 flex-1 flex-col" @keydown.esc.capture.exact="!saved && onEscape($event)">
     <div class="h-toolbar flex shrink-0 items-center gap-2 px-4" style="-webkit-app-region: no-drag">
-      <BaseButton class="min-w-0 shrink" variant="ghost" icon="chevron-left" size="sm" tooltip="Back (Esc)" @click="back">
+      <BaseButton class="min-w-0 shrink" variant="ghost" icon="chevron-left" size="sm" tooltip="Back (Esc)" aria-label="Back" @click="back">
         <span class="truncate">{{ parentTitle }}</span>
       </BaseButton>
 
       <div aria-hidden="true" class="flex-1" />
 
-      <div class="flex shrink-0 items-center gap-0.5">
-        <BaseButton v-if="!taskEditorStore.isNew" variant="ghost" size="sm" @click="onMakeTask">Make a task</BaseButton>
+      <div v-if="saved" class="flex shrink-0 items-center gap-0.5">
+        <BaseButton v-if="subtaskId && !taskEditorStore.isPendingId(subtaskId)" variant="ghost" size="sm" @click="onMakeTask">Make a task</BaseButton>
 
         <ConfirmPopup
           title="Delete subtask?"
@@ -79,13 +93,25 @@ onMounted(async () => {
 
     <div class="min-h-0 flex-1 overflow-y-auto">
       <div class="flex min-h-full flex-col">
-        <label class="flex items-center gap-2 px-4 py-2 text-sm">
-          <BaseCheckbox :model-value="subtask?.done ?? false" class="size-4 rounded-full" @click.prevent="toggleDone" />
+        <label v-if="saved" class="flex items-center gap-2 px-4 py-2 text-sm">
+          <BaseCheckbox
+            :model-value="saved.subtask.value?.done ?? false"
+            :disabled="saved.isDeleting.value"
+            class="size-4 rounded-full"
+            @click.prevent="saved.toggleDone"
+          />
           Done
         </label>
 
         <div class="min-h-40 flex-1 cursor-text px-4 py-4">
-          <MarkdownEditor ref="editor" grow attachments :content="content" @update:content="onContentChange" />
+          <MarkdownEditor
+            ref="editor"
+            grow
+            attachments
+            :content="content"
+            :readonly="saved ? saved.isDeleting.value : taskEditorStore.subtaskDraft?.saving"
+            @update:content="onContentChange"
+          />
         </div>
       </div>
     </div>

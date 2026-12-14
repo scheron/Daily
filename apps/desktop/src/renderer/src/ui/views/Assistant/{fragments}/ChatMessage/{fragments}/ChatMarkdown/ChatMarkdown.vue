@@ -1,15 +1,27 @@
 <script setup lang="ts">
 import {computed} from "vue"
 
+import {ASSISTANT_TASK_URL_PREFIX, OPEN_ASSISTANT_TASK_CHANNEL} from "@shared/constants/assistant"
+import {isAssistantTaskId} from "@shared/utils/tasks/isAssistantTaskId"
 import {renderChatMarkdown} from "./utils/renderChatMarkdown"
 
-const props = defineProps<{text?: string}>()
+const props = defineProps<{text?: string; taskLinks?: boolean}>()
 
-const rendered = computed(() => renderChatMarkdown(props.text ?? ""))
+const rendered = computed(() => renderChatMarkdown(props.text ?? "", props.taskLinks))
+
+function onTaskLink(event: MouseEvent) {
+  if (!(event.target instanceof Element)) return
+  const href = event.target.closest("a")?.getAttribute("href")
+  if (!href?.startsWith(ASSISTANT_TASK_URL_PREFIX)) return
+
+  event.preventDefault()
+  const id = href.slice(ASSISTANT_TASK_URL_PREFIX.length)
+  if (props.taskLinks && event.button !== 2 && isAssistantTaskId(id)) window.BridgeIPC.send(OPEN_ASSISTANT_TASK_CHANNEL, id)
+}
 </script>
 
 <template>
-  <div class="prose prose-sm chat-markdown" v-html="rendered" />
+  <div class="prose prose-sm chat-markdown" @click="onTaskLink" @auxclick="onTaskLink" v-html="rendered" />
 </template>
 
 <style>

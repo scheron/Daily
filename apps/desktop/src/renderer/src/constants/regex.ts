@@ -21,7 +21,6 @@ export const MARKDOWN_DESTINATION_ESCAPE_REGEX = /[\\<>]/g
 export const MARKDOWN_FENCE_OPENER_REGEX = /^[ \t]{0,3}(\x60{3,}|~{3,})/
 export const MARKDOWN_HEADING_PREFIX_REGEX = /^ {0,3}#{1,6}[ \t]+/
 export const MARKDOWN_IMAGE_DIMENSIONS_REGEX = /\s*=(\d+)x(\d+)$/
-export const MARKDOWN_IMAGE_REGEX = /!\[[^\]]*\]\([^)]+\)/g
 export const MARKDOWN_INLINE_CODE_REGEX = /(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)/g
 export const MARKDOWN_INLINE_LINK_REGEX = /^\[[\s\S]*\]\([\s\S]*\)$/
 export const MARKDOWN_LEADING_BACKTICKS_REGEX = /^`+/

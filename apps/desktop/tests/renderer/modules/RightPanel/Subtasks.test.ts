@@ -211,7 +211,7 @@ describe("Subtasks section", () => {
 
     await buttonWithIcon("plus").trigger("click")
     await flush()
-    await wrapper.find("input").trigger("blur")
+    wrapper.get("input").element.blur()
     await flush()
 
     expect(wrapper.find("input").exists()).toBe(false)
@@ -228,6 +228,24 @@ describe("Subtasks section", () => {
     await flush()
 
     expect(toasts.error).toHaveBeenCalledWith("Failed to add the subtask")
+    expect(wrapper.get("input").element.value).toBe("x")
+  })
+
+  it("writes the new subtask once when focus leaves during an Enter save [task-editor#subtask-draft]", async () => {
+    const {promise, resolve} = Promise.withResolvers()
+    await setup([], {"subtasks:create": vi.fn(() => promise)})
+    await buttonWithIcon("plus").trigger("click")
+    await flush()
+    const input = wrapper.get("input")
+    await input.setValue("One subtask")
+    await input.trigger("keydown", {key: "Enter"})
+    buttonWithIcon("eye-off").element.focus()
+    resolve({subtasks: {upserted: [makeSubtask("saved", {content: "One subtask"})]}})
+    await flush()
+
+    expect(bridge["subtasks:create"].mock.calls).toEqual([["task-1", "One subtask"]])
+    expect(wrapper.text()).toContain("One subtask")
+    expect(wrapper.find("input").exists()).toBe(false)
   })
 
   it("hides_done_subtasks_with_the_toggle", async () => {
