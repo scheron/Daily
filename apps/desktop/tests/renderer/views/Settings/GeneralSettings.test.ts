@@ -27,6 +27,8 @@ describe("GeneralSettings", () => {
 
   async function setup(settings = {}) {
     bridge = mockBridgeIPC({
+      "updates:get-state": vi.fn().mockResolvedValue({currentVersion: "1.0.0"}),
+      "shell:open-external": vi.fn().mockResolvedValue(true),
       "settings:load": vi.fn().mockResolvedValue({
         appearance: {mode: "system", accent: "default", base: "default"},
         typography: {fontSize: "normal"},
@@ -36,10 +38,20 @@ describe("GeneralSettings", () => {
       }),
     })
     wrapper = mount(GeneralSettings, {
-      global: {directives: {tooltip: {}}, stubs: {MainColorPicker: true, AccentPicker: true, AboutSection: true, ShortcutsSection: true}},
+      global: {directives: {tooltip: {}}, stubs: {MainColorPicker: true, AccentPicker: true, ShortcutsSection: true}},
     })
     await flushPromises()
   }
+
+  it("opens the Source link in the default browser and cancels the Electron popup [settings#source-opens-in-default-browser]", async () => {
+    await setup()
+    const link = wrapper.get('a[href="https://github.com/scheron/Daily"]')
+    const click = new MouseEvent("click", {bubbles: true, cancelable: true})
+    link.element.dispatchEvent(click)
+
+    expect(bridge["shell:open-external"]).toHaveBeenCalledExactlyOnceWith("https://github.com/scheron/Daily")
+    expect(click.defaultPrevented).toBe(true)
+  })
 
   it("Appearance: selects regular by default and saves compact through the existing settings path", async () => {
     await setup()

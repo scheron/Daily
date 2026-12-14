@@ -4,9 +4,15 @@ import {computed} from "vue"
 import {useUpdateStore} from "@/stores/update"
 import SettingRow from "@/ui/views/Settings/{fragments}/SettingRow.vue"
 
+const SOURCE_URL = "https://github.com/scheron/Daily"
+
 const updateStore = useUpdateStore()
 
 const version = computed(() => updateStore.state.currentVersion || "—")
+
+function openSource() {
+  void window.BridgeIPC["shell:open-external"](SOURCE_URL)
+}
 </script>
 
 <template>
@@ -14,9 +20,9 @@ const version = computed(() => updateStore.state.currentVersion || "—")
     <SettingRow title="Source" description="Code, issues and releases.">
       <a
         class="text-base-content/60 hover:text-accent text-xs underline-offset-2 hover:underline"
-        href="https://github.com/scheron/Daily"
-        target="_blank"
+        :href="SOURCE_URL"
         rel="noopener noreferrer"
+        @click.prevent="openSource"
       >
         github.com/scheron/Daily
       </a>
