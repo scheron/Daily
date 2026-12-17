@@ -2,6 +2,7 @@ import {createHash} from "node:crypto"
 import {mkdtempSync, rmSync} from "node:fs"
 import {tmpdir} from "node:os"
 import {join} from "node:path"
+import {runInNewContext} from "node:vm"
 import {describe, expect, it, vi} from "vitest"
 
 import {AGENT_ENDPOINT_PATH, SYNC_PROTOCOL_CONFIG, SYNC_PROTOCOL_PATHS} from "@daily/protocol"
@@ -990,6 +991,71 @@ describe("migration v006 adds the OAuth tables — TC-42", () => {
       reopened.close()
     } finally {
       rmSync(dataDir, {recursive: true, force: true})
+    }
+  })
+})
+
+describe("consent poll script stops once the request resolves", () => {
+  it("reloads the consent page once and stops polling so a slow external redirect is not aborted", async () => {
+    const booted = await bootAgentServer()
+    const docs = await startClientDocumentServer()
+    try {
+      const parent = await claimParent(booted)
+      await openAgentWindowOver(booted, parent.token)
+
+      const clientId = registerClientDocument(docs, "/client.json", claudeAppDocument)
+      const {challenge} = makePkcePair()
+      const authorizeRes = await fetch(
+        buildAuthorizeUrl(booted, {clientId, redirectUri: "https://claude.ai/api/mcp/auth_callback", codeChallenge: challenge}),
+        {redirect: "manual"},
+      )
+      const consentLocation = authorizeRes.headers.get("location") ?? ""
+      const authorizationId = new URL(consentLocation, booted.baseUrl).searchParams.get("id") ?? ""
+
+      const consentRes = await fetch(`${booted.baseUrl}${consentLocation}`)
+      const html = await consentRes.text()
+      const scriptMatch = /<script>([\s\S]+?)<\/script>/.exec(html)
+      expect(scriptMatch).not.toBeNull()
+      const script = scriptMatch?.[1] ?? ""
+
+      const expectedHash = createHash("sha256").update(script).digest("base64")
+      expect(consentRes.headers.get("content-security-policy")).toContain(`'sha256-${expectedHash}'`)
+
+      const scheduled: Array<() => Promise<void> | void> = []
+      const pendingStates = [true, false, false]
+      const fetchedUrls: string[] = []
+      const reload = vi.fn()
+
+      runInNewContext(script, {
+        URLSearchParams,
+        encodeURIComponent,
+        location: {search: `?id=${authorizationId}`, reload},
+        setTimeout: (fn: () => Promise<void> | void) => {
+          scheduled.push(fn)
+          return scheduled.length
+        },
+        fetch: async (url: string) => {
+          fetchedUrls.push(url)
+          const pending = pendingStates.shift() ?? false
+          return {json: async () => ({ok: true, data: {pending}})}
+        },
+      })
+
+      expect(scheduled).toHaveLength(1)
+      await scheduled.shift()?.()
+      expect(reload).not.toHaveBeenCalled()
+      expect(scheduled).toHaveLength(1)
+
+      await scheduled.shift()?.()
+      expect(reload).toHaveBeenCalledTimes(1)
+      expect(scheduled).toHaveLength(0)
+      expect(fetchedUrls).toEqual([
+        `${AGENT_OAUTH_TEST_PATHS.consentStatus}?id=${authorizationId}`,
+        `${AGENT_OAUTH_TEST_PATHS.consentStatus}?id=${authorizationId}`,
+      ])
+    } finally {
+      await docs.close()
+      await booted.close()
     }
   })
 })
