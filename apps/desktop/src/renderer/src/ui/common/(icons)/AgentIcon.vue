@@ -20,6 +20,8 @@ function toIconName(agentName: string): IconName {
     case "codex":
       return "codex"
     case "antigravity":
+    case "google antigravity":
+    case "google antigravity remote":
       return "antigravity"
     case "qoder":
       return "qoder"
