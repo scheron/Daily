@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.44.1 - 2026-12-17
+
+### 🐛 Bug Fixes
+
+- **Agents** — fixed Google Antigravity showing the generic AI icon instead of the Antigravity icon in connected agents and task activity.
+
+---
+
 ## v0.44.0 - 2026-12-15
 
 ### ✨ New Features
