@@ -826,6 +826,119 @@ describe("save_subtask and delete_subtask", () => {
       seeded.close()
     }
   })
+
+  it("applies a batch of subtask creates and updates in one snapshot revision and preserves creation order in get_task", async () => {
+    let taskId = ""
+    let existingId = ""
+    const seeded = await seedAgentStore(async (mac) => {
+      taskId = (await mac.core.tasksService.createTask(dated("2026-01-01", {content: "Parent"})))!.id
+      existingId = (await mac.core.subtasksService.createSubtask(taskId, "existing"))!.id
+    })
+
+    try {
+      const agent = bindAgent(seeded.store)
+      const revisionBefore = readSnapshot(seeded.store)!.revision
+
+      const result = await call({store: seeded.store}, agent, saveSubtaskTool, {
+        subtasks: [
+          {id: existingId, content: "existing, edited", done: true},
+          {taskId, content: "second"},
+          {taskId, content: "third", done: true},
+        ],
+      })
+
+      expect(result.subtasks.map((s: any) => [s.content, s.done])).toEqual([
+        ["existing, edited", true],
+        ["second", false],
+        ["third", true],
+      ])
+      expect(readSnapshot(seeded.store)!.revision).toBe(String(Number(revisionBefore) + 1))
+
+      const task = await call({store: seeded.store}, agent, getTaskTool, {id: taskId})
+      expect(task.subtasks.map((s: any) => [s.content, s.done])).toEqual([
+        ["existing, edited", true],
+        ["second", false],
+        ["third", true],
+      ])
+    } finally {
+      seeded.close()
+    }
+  })
+
+  it("rolls back a subtask batch when an item names an unknown task or subtask, leaving revision and existing subtasks unchanged", async () => {
+    let taskId = ""
+    let existingId = ""
+    const seeded = await seedAgentStore(async (mac) => {
+      taskId = (await mac.core.tasksService.createTask(dated("2026-01-01", {content: "Parent"})))!.id
+      existingId = (await mac.core.subtasksService.createSubtask(taskId, "existing"))!.id
+    })
+
+    try {
+      const agent = bindAgent(seeded.store)
+      const revisionBefore = readSnapshot(seeded.store)!.revision
+
+      await expect(
+        call({store: seeded.store}, agent, saveSubtaskTool, {
+          subtasks: [
+            {id: existingId, content: "edited", done: true},
+            {taskId: "DT-none", content: "missing task"},
+          ],
+        }),
+      ).rejects.toMatchObject({code: ToolErrorCode.NOT_FOUND})
+
+      await expect(
+        call({store: seeded.store}, agent, saveSubtaskTool, {
+          subtasks: [
+            {taskId, content: "new subtask"},
+            {id: "DS-none", done: true},
+          ],
+        }),
+      ).rejects.toMatchObject({code: ToolErrorCode.NOT_FOUND})
+
+      expect(readSnapshot(seeded.store)!.revision).toBe(revisionBefore)
+
+      const task = await call({store: seeded.store}, agent, getTaskTool, {id: taskId})
+      expect(task.subtasks.map((s: any) => [s.content, s.done])).toEqual([["existing", false]])
+    } finally {
+      seeded.close()
+    }
+  })
+
+  it("refuses subtasks combined with a top-level subtask field and leaves revision unchanged", async () => {
+    let taskId = ""
+    const seeded = await seedAgentStore(async (mac) => {
+      taskId = (await mac.core.tasksService.createTask(dated("2026-01-01", {content: "Parent"})))!.id
+    })
+
+    try {
+      const agent = bindAgent(seeded.store)
+      const revisionBefore = readSnapshot(seeded.store)!.revision
+
+      await expect(
+        call({store: seeded.store}, agent, saveSubtaskTool, {subtasks: [{taskId, content: "one"}], content: "top level"}),
+      ).rejects.toMatchObject({code: ToolErrorCode.INVALID_INPUT})
+
+      expect(readSnapshot(seeded.store)!.revision).toBe(revisionBefore)
+    } finally {
+      seeded.close()
+    }
+  })
+
+  it("treats an empty subtasks batch as a no-op without advancing the snapshot revision", async () => {
+    const seeded = await seedAgentStore()
+
+    try {
+      const agent = bindAgent(seeded.store)
+      const revisionBefore = readSnapshot(seeded.store)!.revision
+
+      const result = await call({store: seeded.store}, agent, saveSubtaskTool, {subtasks: []})
+
+      expect(result).toEqual({subtasks: []})
+      expect(readSnapshot(seeded.store)!.revision).toBe(revisionBefore)
+    } finally {
+      seeded.close()
+    }
+  })
 })
 
 describe("delete_attachment", () => {

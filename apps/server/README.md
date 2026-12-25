@@ -229,6 +229,7 @@ The other five statuses require one, defaulting to the caller's Mac clock. New t
 on that day, or Backlog when `date` is null. Scheduling Backlog makes it To Do; clearing To Do's date
 returns it to Backlog. Rescheduling preserves status; explicit status wins. Use `in_progress` to start work.
 `save_task` accepts up to 50 changes as `{"tasks":[...]}` atomically; failure rolls back the batch and history.
+`save_subtask` accepts up to 50 changes as `{"subtasks":[...]}` atomically; failure rolls back the entire batch.
 Comments and history retain the approved MCP client's authorship.
 
 ## License

@@ -35,6 +35,20 @@ describe("listMcpTools — TC-14", () => {
     }
   })
 
+  it("publishes save_subtask's atomic batch description and subtasks schema", () => {
+    const tool = listMcpTools().find((entry) => entry.name === "save_subtask")
+    expect(tool).toBeDefined()
+    expect(tool!.description).toContain("subtasks")
+    expect(tool!.description).toContain("50")
+    expect(tool!.inputSchema.additionalProperties).toBe(false)
+
+    const subtasksSchema = tool!.inputSchema.properties.subtasks as any
+    expect(subtasksSchema.type).toBe("array")
+    expect(subtasksSchema.items.type).toBe("object")
+    expect(subtasksSchema.items.additionalProperties).toBe(false)
+    expect(Object.keys(subtasksSchema.items.properties).sort()).toEqual(["content", "done", "id", "taskId"])
+  })
+
   it("TC-14: answers TOOLS's own twenty entries in order, with readOnlyHint true for reads and destructiveHint true for deletes", () => {
     const result = listMcpTools()
 
@@ -106,6 +120,73 @@ describe("callMcpTool over a write — TC-16", () => {
       }
       expect(String(row.revision)).toBe("2")
       expect(row.written_by_device_id).toBe(m.deviceId)
+    } finally {
+      seeded.close()
+    }
+  })
+
+  it("runs a save_subtask batch end-to-end with one revision bump and rolls back on isError failure", async () => {
+    let taskId = ""
+    let existingId = ""
+
+    const seeded = await seedAgentStore(async (mac) => {
+      taskId = (await mac.core.tasksService.createTask(dated("2026-04-01", {content: "Parent"})))!.id
+      existingId = (await mac.core.subtasksService.createSubtask(taskId, "first"))!.id
+    })
+    expect(seeded.revision).toBe("1")
+
+    try {
+      const m = bindAgent(seeded.store, "M", "UTC")
+      const caller: McpCaller = {deviceId: m.deviceId, timeZone: m.timeZone, name: m.name}
+
+      const okOutcome = await callMcpTool({store: seeded.store}, caller, {
+        name: "save_subtask",
+        arguments: {
+          subtasks: [
+            {id: existingId, content: "first, updated", done: true},
+            {taskId, content: "second"},
+          ],
+        },
+      })
+      if (!okOutcome.ok) throw new Error("expected save_subtask batch to succeed")
+      expect(okOutcome.result.isError).toBeUndefined()
+
+      const parsed = JSON.parse(textOf(okOutcome.result.content))
+      expect(parsed.subtasks.map((s: {content: string; done: boolean}) => [s.content, s.done])).toEqual([
+        ["first, updated", true],
+        ["second", false],
+      ])
+
+      const afterSuccess = seeded.store.db.prepare(`SELECT revision, written_by_device_id FROM snapshot`).get() as {
+        revision: number
+        written_by_device_id: string
+      }
+      expect(String(afterSuccess.revision)).toBe("2")
+      expect(afterSuccess.written_by_device_id).toBe(m.deviceId)
+
+      const failedOutcome = await callMcpTool({store: seeded.store}, caller, {
+        name: "save_subtask",
+        arguments: {
+          subtasks: [
+            {taskId, content: "should roll back"},
+            {id: "DS-none", done: true},
+          ],
+        },
+      })
+      if (!failedOutcome.ok) throw new Error("expected save_subtask batch failure to return an isError result")
+      expect(failedOutcome.result.isError).toBe(true)
+      expect(JSON.parse(textOf(failedOutcome.result.content)).error.code).toBe("NOT_FOUND")
+
+      const afterFailure = seeded.store.db.prepare(`SELECT revision FROM snapshot`).get() as {revision: number}
+      expect(String(afterFailure.revision)).toBe("2")
+
+      const taskOutcome = await callMcpTool({store: seeded.store}, caller, {name: "get_task", arguments: {id: taskId}})
+      if (!taskOutcome.ok) throw new Error("expected get_task to succeed")
+      const task = JSON.parse(textOf(taskOutcome.result.content))
+      expect(task.subtasks.map((s: {content: string; done: boolean}) => [s.content, s.done])).toEqual([
+        ["first, updated", true],
+        ["second", false],
+      ])
     } finally {
       seeded.close()
     }
