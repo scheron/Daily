@@ -1,10 +1,8 @@
 // @ts-nocheck
 import {createPinia, setActivePinia} from "pinia"
-import {beforeEach, describe, expect, it, vi} from "vitest"
+import {beforeEach, describe, expect, it} from "vitest"
 
 import {mockBridgeIPC} from "../../helpers/bridgeIPC"
-
-vi.mock("../../../src/renderer/src/utils/ui/toRawDeep", () => ({toRawDeep: (v) => v}))
 
 describe("uiStore", () => {
   beforeEach(() => {

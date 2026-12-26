@@ -1,5 +1,5 @@
 // @ts-nocheck
-import {nextTick, ref} from "vue"
+import {nextTick} from "vue"
 import {createPinia, setActivePinia} from "pinia"
 import {beforeEach, describe, expect, it, vi} from "vitest"
 
@@ -7,12 +7,11 @@ import {toTaskRelationId} from "@daily/protocol"
 
 import {mockBridgeIPC} from "../../helpers/bridgeIPC"
 
-vi.mock("@/composables/useToasts", () => ({toasts: {error: vi.fn(), success: vi.fn()}}))
-
 function makeTask(overrides = {}) {
   return {
     id: "task-1",
     branchId: "main",
+    milestoneId: null,
     content: "hello",
     tags: [],
     estimatedTime: 1800,
@@ -30,21 +29,31 @@ function makeTask(overrides = {}) {
   }
 }
 
-async function setupStores() {
-  const {useTasksStore} = await import("../../../src/renderer/src/stores/tasks/tasks.store")
+function bridgeForEditor(overrides = {}) {
+  return mockBridgeIPC({
+    "tasks:create": vi.fn().mockResolvedValue({}),
+    "tasks:update": vi.fn().mockResolvedValue({}),
+    "tasks:move-to-branch": vi.fn().mockResolvedValue({}),
+    "tasks:move-by-order": vi.fn().mockResolvedValue({}),
+    "relations:set": vi.fn().mockResolvedValue({}),
+    ...overrides,
+  })
+}
+
+async function setupStores(seed = []) {
+  const {useTasksStore} = await import("../../../src/renderer/src/stores/tasks")
   const {useTaskEditorStore} = await import("../../../src/renderer/src/stores/task-editor")
+  const {useTaskRelationsStore} = await import("../../../src/renderer/src/stores/task-relations")
   const tasks = useTasksStore()
+  const relations = useTaskRelationsStore()
   const editor = useTaskEditorStore()
-  tasks.createTask = vi.fn().mockResolvedValue({id: "new-task"})
-  tasks.updateTask = vi.fn().mockResolvedValue(undefined)
-  tasks.moveTask = vi.fn().mockResolvedValue(undefined)
-  tasks.moveTaskToBranch = vi.fn().mockResolvedValue(undefined)
-  return {tasks, editor}
+  tasks.tasks = seed
+  return {tasks, relations, editor}
 }
 
 describe("taskEditorStore — state + computeds", () => {
   beforeEach(() => {
-    mockBridgeIPC()
+    bridgeForEditor()
     setActivePinia(createPinia())
   })
 
@@ -60,14 +69,13 @@ describe("taskEditorStore — state + computeds", () => {
 
 describe("taskEditorStore — seeding", () => {
   beforeEach(() => {
-    mockBridgeIPC()
+    bridgeForEditor()
     setActivePinia(createPinia())
   })
 
   it("open seeds the draft from an existing task", async () => {
-    const {tasks, editor} = await setupStores()
     const task = makeTask({id: "abc", content: "X"})
-    tasks.findTaskById = vi.fn().mockReturnValue(task)
+    const {editor} = await setupStores([task])
 
     await editor.open("abc")
 
@@ -79,9 +87,8 @@ describe("taskEditorStore — seeding", () => {
   })
 
   it("does not open a soft-deleted task resolved from storage", async () => {
-    mockBridgeIPC({"tasks:get-one": vi.fn().mockResolvedValue(makeTask({id: "gone", deletedAt: "2026-01-02T00:00:00Z"}))})
-    const {tasks, editor} = await setupStores()
-    tasks.findTaskById = vi.fn().mockReturnValue(null)
+    bridgeForEditor({"tasks:get-one": vi.fn().mockResolvedValue(makeTask({id: "gone", deletedAt: "2026-01-02T00:00:00Z"}))})
+    const {editor} = await setupStores()
 
     await editor.open("gone")
 
@@ -104,8 +111,7 @@ describe("taskEditorStore — seeding", () => {
   })
 
   it("clear resets everything", async () => {
-    const {tasks, editor} = await setupStores()
-    tasks.findTaskById = vi.fn().mockReturnValue(makeTask())
+    const {editor} = await setupStores([makeTask()])
     await editor.open("task-1")
     editor.clear()
 
@@ -117,13 +123,12 @@ describe("taskEditorStore — seeding", () => {
 
 describe("taskEditorStore — patch + discard", () => {
   beforeEach(() => {
-    mockBridgeIPC()
+    bridgeForEditor()
     setActivePinia(createPinia())
   })
 
   it("patch on an existing draft marks isDirty true", async () => {
-    const {tasks, editor} = await setupStores()
-    tasks.findTaskById = vi.fn().mockReturnValue(makeTask({content: "before"}))
+    const {editor} = await setupStores([makeTask({content: "before"})])
     await editor.open("task-1")
     expect(editor.isDirty).toBe(false)
 
@@ -133,8 +138,7 @@ describe("taskEditorStore — patch + discard", () => {
   })
 
   it("patch back to the original value clears isDirty", async () => {
-    const {tasks, editor} = await setupStores()
-    tasks.findTaskById = vi.fn().mockReturnValue(makeTask({content: "before"}))
+    const {editor} = await setupStores([makeTask({content: "before"})])
     await editor.open("task-1")
     editor.patch({content: "after"})
     expect(editor.isDirty).toBe(true)
@@ -153,8 +157,7 @@ describe("taskEditorStore — patch + discard", () => {
   })
 
   it("discard reverts draft to its base on an existing draft", async () => {
-    const {tasks, editor} = await setupStores()
-    tasks.findTaskById = vi.fn().mockReturnValue(makeTask({content: "before"}))
+    const {editor} = await setupStores([makeTask({content: "before"})])
     await editor.open("task-1")
     editor.patch({content: "after"})
 
@@ -175,58 +178,89 @@ describe("taskEditorStore — patch + discard", () => {
 })
 
 describe("taskEditorStore — commit", () => {
+  let bridge
+
   beforeEach(() => {
-    mockBridgeIPC()
+    bridge = bridgeForEditor()
     setActivePinia(createPinia())
   })
 
-  it("commit on an existing draft with content change calls updateTask", async () => {
-    const {tasks, editor} = await setupStores()
-    tasks.findTaskById = vi.fn().mockReturnValue(makeTask({content: "before"}))
+  it("commit on an existing draft with content change writes the update and refreshes the task", async () => {
+    const {tasks, editor} = await setupStores([makeTask({content: "before"})])
     await editor.open("task-1")
     editor.patch({content: "after"})
 
     await editor.commit()
-    expect(tasks.updateTask).toHaveBeenCalledWith("task-1", expect.objectContaining({content: "after"}))
-    expect(tasks.moveTask).not.toHaveBeenCalled()
-    expect(tasks.moveTaskToBranch).not.toHaveBeenCalled()
+    expect(bridge["tasks:update"]).toHaveBeenCalledWith("task-1", {content: "after"})
+    expect(bridge["tasks:move-to-branch"]).not.toHaveBeenCalled()
+    expect(tasks.findTaskById("task-1")?.content).toBe("after")
   })
 
   it("commit on a priority change writes only the priority", async () => {
-    const {tasks, editor} = await setupStores()
-    tasks.findTaskById = vi.fn().mockReturnValue(makeTask())
+    const {tasks, editor} = await setupStores([makeTask()])
     await editor.open("task-1")
     expect(editor.draft.priority).toBe("none")
     editor.patch({priority: "high"})
 
     await editor.commit()
-    expect(tasks.updateTask).toHaveBeenCalledWith("task-1", {priority: "high"})
+    expect(bridge["tasks:update"]).toHaveBeenCalledWith("task-1", {priority: "high"})
+    expect(tasks.findTaskById("task-1")?.priority).toBe("high")
   })
 
-  it("commit on a date change calls moveTask", async () => {
-    const {tasks, editor} = await setupStores()
-    tasks.findTaskById = vi.fn().mockReturnValue(makeTask({scheduled: {date: "2026-06-20", time: "09:00:00", timezone: "UTC"}}))
+  it("commit assigns and clears milestoneId on an existing task", async () => {
+    const {useMilestonesStore} = await import("../../../src/renderer/src/stores/milestones")
+    const milestones = useMilestonesStore()
+    milestones.milestones = [
+      {
+        id: "m-1",
+        branchId: "main",
+        name: "Release 1",
+        description: null,
+        color: "#000",
+        targetDate: null,
+        createdAt: "2026-01-01T00:00:00Z",
+        updatedAt: "2026-01-01T00:00:00Z",
+        deletedAt: null,
+      },
+    ]
+    const {tasks, editor} = await setupStores([makeTask({milestoneId: null})])
+    await editor.open("task-1")
+    editor.patch({milestoneId: "m-1"})
+
+    await editor.commit()
+    expect(bridge["tasks:update"]).toHaveBeenCalledWith("task-1", {milestoneId: "m-1"})
+    expect(tasks.findTaskById("task-1")?.milestoneId).toBe("m-1")
+
+    editor.patch({milestoneId: null})
+    await editor.commit()
+    expect(bridge["tasks:update"]).toHaveBeenLastCalledWith("task-1", {milestoneId: null})
+    expect(tasks.findTaskById("task-1")?.milestoneId).toBeNull()
+  })
+
+  it("commit on a date change writes the rescheduled date", async () => {
+    const {tasks, editor} = await setupStores([makeTask({scheduled: {date: "2026-06-20", time: "09:00:00", timezone: "UTC"}})])
     await editor.open("task-1")
     editor.patch({scheduled: {date: "2026-06-21", time: "09:00:00", timezone: "UTC"}})
 
     await editor.commit()
-    expect(tasks.moveTask).toHaveBeenCalledWith("task-1", "2026-06-21")
+    expect(bridge["tasks:update"]).toHaveBeenCalledWith("task-1", {scheduled: {date: "2026-06-21"}})
+    expect(tasks.findTaskById("task-1")?.scheduled?.date).toBe("2026-06-21")
   })
 
-  it("commit on a branch change calls moveTaskToBranch", async () => {
-    const {tasks, editor} = await setupStores()
-    tasks.findTaskById = vi.fn().mockReturnValue(makeTask({branchId: "main"}))
+  it("commit on a branch change moves the task to the new project", async () => {
+    const {tasks, editor} = await setupStores([makeTask({branchId: "main"})])
     await editor.open("task-1")
     editor.patch({branchId: "personal"})
 
     await editor.commit()
-    expect(tasks.moveTaskToBranch).toHaveBeenCalledWith("task-1", "personal")
+    expect(bridge["tasks:move-to-branch"]).toHaveBeenCalledWith("task-1", "personal")
+    expect(bridge["tasks:update"]).not.toHaveBeenCalled()
+    expect(tasks.findTaskById("task-1")?.branchId).toBe("personal")
   })
 
   it("a project change drops the old project's tags and milestone from the draft unless the same patch names new ones", async () => {
-    const {tasks, editor} = await setupStores()
     const workTag = {id: "work", name: "work", color: "#000", branchId: "main"}
-    tasks.findTaskById = vi.fn().mockReturnValue(makeTask({tags: [workTag], milestoneId: "m-main"}))
+    const {editor} = await setupStores([makeTask({tags: [workTag], milestoneId: "m-main"})])
     await editor.open("task-1")
 
     editor.patch({branchId: "main"})
@@ -239,18 +273,21 @@ describe("taskEditorStore — commit", () => {
     expect(editor.draft).toMatchObject({tags: [workTag], milestoneId: "m-main"})
   })
 
-  it("commit on a new draft calls createTask", async () => {
+  it("commit on a new draft creates the task in storage and the store", async () => {
     const {tasks, editor} = await setupStores()
     editor.openNew({branchId: "main"})
     editor.patch({content: "fresh"})
 
     await editor.commit()
-    expect(tasks.createTask).toHaveBeenCalledWith(expect.objectContaining({content: "fresh", branchId: "main", status: "backlog"}))
+    expect(bridge["tasks:create"]).toHaveBeenCalledWith(
+      expect.objectContaining({content: "fresh", branchId: "main", status: "backlog", scheduled: null}),
+    )
+    expect(editor.editingTaskId).toBeTruthy()
+    expect(tasks.findTaskById(editor.editingTaskId)).toMatchObject({content: "fresh", branchId: "main", status: "backlog", scheduled: null})
   })
 
   it("commit clears isDirty by reseeding the base", async () => {
-    const {tasks, editor} = await setupStores()
-    tasks.findTaskById = vi.fn().mockReturnValue(makeTask({content: "before"}))
+    const {editor} = await setupStores([makeTask({content: "before"})])
     await editor.open("task-1")
     editor.patch({content: "after"})
     expect(editor.isDirty).toBe(true)
@@ -260,12 +297,9 @@ describe("taskEditorStore — commit", () => {
   })
 
   it.each(["existing", "new"])("commitAndClose closes the %s task after saving", async (kind) => {
-    const {tasks, editor} = await setupStores()
+    const {editor} = await setupStores(kind === "new" ? [] : [makeTask({content: "before"})])
     if (kind === "new") editor.openNew({branchId: "main", milestoneId: null})
-    else {
-      tasks.findTaskById = vi.fn().mockReturnValue(makeTask({content: "before"}))
-      await editor.open("task-1")
-    }
+    else await editor.open("task-1")
     editor.patch({content: "after"})
 
     await editor.commitAndClose()
@@ -274,16 +308,15 @@ describe("taskEditorStore — commit", () => {
 })
 
 describe("taskEditorStore — backlog coupling", () => {
+  let bridge
+
   beforeEach(() => {
-    mockBridgeIPC()
+    bridge = bridgeForEditor()
     setActivePinia(createPinia())
   })
 
   it("couples_TC-15_status_and_schedule_so_picking_backlog_clears_the_date_and_picking_a_date_plans_it_as_todo", async () => {
-    const {tasks, editor} = await setupStores()
-    tasks.findTaskById = vi
-      .fn()
-      .mockReturnValue(makeTask({status: "in_progress", scheduled: {date: "2026-06-20", time: "09:00:00", timezone: "UTC"}}))
+    const {editor} = await setupStores([makeTask({status: "in_progress", scheduled: {date: "2026-06-20", time: "09:00:00", timezone: "UTC"}})])
     await editor.open("task-1")
 
     editor.patch({status: "backlog"})
@@ -321,33 +354,26 @@ describe("taskEditorStore — backlog coupling", () => {
   })
 
   it("commits_TC-6_a_picked_date_on_a_backlog_task_as_one_combined_write_never_a_status_update_followed_by_a_move", async () => {
-    const {tasks, editor} = await setupStores()
-    tasks.findTaskById = vi.fn().mockReturnValue(makeTask({status: "backlog", scheduled: null}))
+    const {tasks, editor} = await setupStores([makeTask({status: "backlog", scheduled: null})])
     await editor.open("task-1")
 
     editor.patch({scheduled: {date: "2026-07-01", time: "10:00:00", timezone: "UTC"}})
     await editor.commit()
 
-    expect(tasks.updateTask).toHaveBeenCalledTimes(1)
-    expect(tasks.updateTask).toHaveBeenCalledWith(
+    expect(bridge["tasks:update"]).toHaveBeenCalledTimes(1)
+    expect(bridge["tasks:update"]).toHaveBeenCalledWith(
       "task-1",
       expect.objectContaining({status: "todo", scheduled: {date: "2026-07-01", time: "10:00:00", timezone: "UTC"}}),
     )
-    expect(tasks.moveTask).not.toHaveBeenCalled()
+    expect(tasks.findTaskById("task-1")).toMatchObject({status: "todo", scheduled: {date: "2026-07-01"}})
   })
 
   it.each([
     ["sends only the status when picking Backlog", false, {status: "backlog"}],
     ["sends an explicit date clear with the selected Backlog status", true, {status: "backlog", scheduled: null}],
   ])("%s", async (_name, clearDate, update) => {
-    const writeTask = vi.fn().mockResolvedValue({})
-    mockBridgeIPC({"tasks:update": writeTask})
-    const {useTasksStore} = await import("../../../src/renderer/src/stores/tasks")
-    const {useTaskEditorStore} = await import("../../../src/renderer/src/stores/task-editor")
-    const tasks = useTasksStore()
     const task = makeTask({status: "ready_for_agent"})
-    tasks.tasks = [task]
-    const editor = useTaskEditorStore()
+    const {tasks, editor} = await setupStores([task])
     await editor.open(task.id)
 
     if (clearDate) editor.patch({scheduled: null})
@@ -355,22 +381,18 @@ describe("taskEditorStore — backlog coupling", () => {
     await editor.commit()
 
     expect(tasks.findTaskById(task.id)).toMatchObject({status: "backlog", scheduled: null})
-    expect(writeTask.mock.calls).toEqual([[task.id, update]])
+    expect(bridge["tasks:update"].mock.calls).toEqual([[task.id, update]])
   })
 })
 
 describe("taskEditorStore — Ready dates", () => {
   beforeEach(() => {
-    mockBridgeIPC({"tasks:update": vi.fn().mockResolvedValue({})})
+    bridgeForEditor()
     setActivePinia(createPinia())
   })
 
   async function setupReadyEditor(task) {
-    const {useTasksStore} = await import("../../../src/renderer/src/stores/tasks")
-    const {useTaskEditorStore} = await import("../../../src/renderer/src/stores/task-editor")
-    const tasks = useTasksStore()
-    tasks.tasks = [task]
-    const editor = useTaskEditorStore()
+    const {tasks, editor} = await setupStores([task])
     await editor.open(task.id)
     return {tasks, editor}
   }
@@ -393,21 +415,22 @@ describe("taskEditorStore — Ready dates", () => {
 })
 
 describe("taskEditorStore — external sync", () => {
+  let bridge
+
   beforeEach(() => {
-    mockBridgeIPC()
+    bridge = bridgeForEditor()
     setActivePinia(createPinia())
   })
 
   it("reflects an external status change while open and not dirty", async () => {
-    const {tasks, editor} = await setupStores()
-    const live = ref(makeTask({id: "abc", status: "in_progress"}))
-    tasks.findTaskById = (id) => (id === "abc" ? live.value : null)
+    const initial = makeTask({id: "abc", status: "in_progress"})
+    const {tasks, editor} = await setupStores([initial])
 
     await editor.open("abc")
     await nextTick()
     expect(editor.draft?.status).toBe("in_progress")
 
-    live.value = {...live.value, status: "done", updatedAt: "2026-01-02T00:00:00Z"}
+    tasks.tasks = [{...initial, status: "done", updatedAt: "2026-01-02T00:00:00Z"}]
     await nextTick()
 
     expect(editor.draft?.status).toBe("done")
@@ -415,15 +438,14 @@ describe("taskEditorStore — external sync", () => {
   })
 
   it("does not clobber unsaved edits when the task changes externally", async () => {
-    const {tasks, editor} = await setupStores()
-    const live = ref(makeTask({id: "abc", status: "in_progress", content: "before"}))
-    tasks.findTaskById = (id) => (id === "abc" ? live.value : null)
+    const initial = makeTask({id: "abc", status: "in_progress", content: "before"})
+    const {tasks, editor} = await setupStores([initial])
 
     await editor.open("abc")
     await nextTick()
     editor.patch({content: "my edits"})
 
-    live.value = {...live.value, status: "done", updatedAt: "2026-01-02T00:00:00Z"}
+    tasks.tasks = [{...initial, status: "done", updatedAt: "2026-01-02T00:00:00Z"}]
     await nextTick()
 
     expect(editor.draft?.content).toBe("my edits")
@@ -431,41 +453,35 @@ describe("taskEditorStore — external sync", () => {
   })
 
   it("keeps externally logged time in a content draft through save", async () => {
-    const {tasks, editor} = await setupStores()
-    const live = ref(makeTask({spentTime: 50}))
-    tasks.findTaskById = () => live.value
+    const initial = makeTask({spentTime: 50})
+    const {tasks, editor} = await setupStores([initial])
 
-    await editor.open(live.value.id)
+    await editor.open(initial.id)
     editor.patch({content: "my edits"})
-    live.value = {...live.value, spentTime: 61}
+    const logged = {...initial, spentTime: 61}
+    tasks.tasks = [logged]
     await nextTick()
 
     expect(editor.draft).toMatchObject({content: "my edits", spentTime: 61})
 
-    tasks.updateTask.mockImplementation(async () => {
-      live.value = {...live.value, spentTime: 72}
-      await nextTick()
-    })
+    bridge["tasks:update"].mockResolvedValueOnce({tasks: {upserted: [{...logged, content: "my edits", spentTime: 72}]}})
 
     await editor.commit()
+    await nextTick()
 
     expect(editor.draft?.spentTime).toBe(72)
     expect(editor.isDirty).toBe(false)
-    expect(tasks.updateTask.mock.calls).toEqual([[live.value.id, {content: "my edits"}]])
+    expect(bridge["tasks:update"].mock.calls).toEqual([[initial.id, {content: "my edits"}]])
   })
 
   it("refreshes Spent when completion logs more time during a manual save", async () => {
-    const {tasks, editor} = await setupStores()
-    const live = ref(makeTask({spentTime: 50}))
-    tasks.findTaskById = () => live.value
+    const initial = makeTask({spentTime: 50})
+    const {editor} = await setupStores([initial])
 
-    await editor.open(live.value.id)
+    await editor.open(initial.id)
     editor.patch({spentTime: 120, status: "done"})
 
-    tasks.updateTask.mockImplementation(async () => {
-      live.value = {...live.value, spentTime: 131, status: "done"}
-      await nextTick()
-    })
+    bridge["tasks:update"].mockResolvedValueOnce({tasks: {upserted: [{...initial, spentTime: 131, status: "done"}]}})
 
     await editor.commit()
     await nextTick()
@@ -478,7 +494,7 @@ describe("taskEditorStore — external sync", () => {
     const task = makeTask({spentTime: 600})
     const release = Promise.withResolvers()
     let persisted = {...task, spentTime: 720}
-    mockBridgeIPC({
+    bridgeForEditor({
       async "tasks:update"(_id, updates, spentTimeDelta) {
         await release.promise
         const spentTime = spentTimeDelta === undefined ? (updates.spentTime ?? persisted.spentTime) : persisted.spentTime + spentTimeDelta
@@ -486,11 +502,7 @@ describe("taskEditorStore — external sync", () => {
         return {tasks: {upserted: [persisted]}}
       },
     })
-    const {useTasksStore} = await import("../../../src/renderer/src/stores/tasks")
-    const {useTaskEditorStore} = await import("../../../src/renderer/src/stores/task-editor")
-    const tasks = useTasksStore()
-    const editor = useTaskEditorStore()
-    tasks.tasks = [task]
+    const {tasks, editor} = await setupStores([task])
 
     await editor.open(task.id)
     editor.patch({spentTime: 1500})
@@ -513,25 +525,12 @@ describe("taskEditorStore — external sync", () => {
 })
 
 describe("taskEditorStore — relations in the draft", () => {
+  let bridge
+
   beforeEach(() => {
-    mockBridgeIPC()
+    bridge = bridgeForEditor()
     setActivePinia(createPinia())
   })
-
-  async function setupStoresWithRelations() {
-    const {useTasksStore} = await import("../../../src/renderer/src/stores/tasks/tasks.store")
-    const {useTaskEditorStore} = await import("../../../src/renderer/src/stores/task-editor")
-    const {useTaskRelationsStore} = await import("../../../src/renderer/src/stores/task-relations")
-    const tasks = useTasksStore()
-    const relations = useTaskRelationsStore()
-    const editor = useTaskEditorStore()
-    tasks.createTask = vi.fn().mockResolvedValue({id: "new-task"})
-    tasks.updateTask = vi.fn().mockResolvedValue(undefined)
-    tasks.moveTask = vi.fn().mockResolvedValue(undefined)
-    tasks.moveTaskToBranch = vi.fn().mockResolvedValue(undefined)
-    relations.setTaskRelations = vi.fn().mockResolvedValue(true)
-    return {tasks, relations, editor}
-  }
 
   function makeRelation(blockerId, blockedId, overrides = {}) {
     return {
@@ -546,16 +545,14 @@ describe("taskEditorStore — relations in the draft", () => {
   }
 
   it("carries_TC-20_relations_through_open_patch_commit_an_external_arrival_and_discard", async () => {
-    const {tasks, relations, editor} = await setupStoresWithRelations()
-
-    tasks.tasks = [
+    const {relations, editor} = await setupStores([
       makeTask({id: "A", branchId: "P"}),
       makeTask({id: "B", branchId: "P"}),
       makeTask({id: "C", branchId: "P"}),
       makeTask({id: "D", branchId: "P"}),
       makeTask({id: "E", branchId: "P"}),
       makeTask({id: "F", branchId: "P"}),
-    ]
+    ])
     relations.relations = [makeRelation("A", "B"), makeRelation("C", "B"), makeRelation("B", "D")]
 
     await editor.open("B")
@@ -567,8 +564,10 @@ describe("taskEditorStore — relations in the draft", () => {
     expect(editor.isDirty).toBe(true)
 
     await editor.commit()
-    expect(relations.setTaskRelations).toHaveBeenCalledTimes(1)
-    expect(relations.setTaskRelations).toHaveBeenCalledWith("B", {blockedBy: ["A"], blocks: ["D"]})
+    expect(bridge["relations:set"]).toHaveBeenCalledTimes(1)
+    expect(bridge["relations:set"]).toHaveBeenCalledWith("B", {blockedBy: ["A"], blocks: ["D"]})
+    expect(relations.relatedTasksByTaskId.get("B")?.blockedBy.map((task) => task.id)).toEqual(["A"])
+    expect(relations.relatedTasksByTaskId.get("B")?.blocks.map((task) => task.id)).toEqual(["D"])
     expect(editor.isDirty).toBe(false)
 
     relations.relations = [makeRelation("A", "B"), makeRelation("B", "D"), makeRelation("E", "B")]
@@ -600,13 +599,18 @@ describe("taskEditorStore — relations in the draft", () => {
     editor.patch({blockedBy: ["A"]})
 
     await editor.commit()
-    expect(relations.setTaskRelations).toHaveBeenLastCalledWith("new-task", {blockedBy: ["A"], blocks: []})
+    const createdId = editor.editingTaskId
+    expect(createdId).toBeTruthy()
+    expect(bridge["relations:set"]).toHaveBeenLastCalledWith(createdId, {blockedBy: ["A"], blocks: []})
+    expect(relations.relatedTasksByTaskId.get(createdId)?.blockedBy.map((task) => task.id)).toEqual(["A"])
   })
 })
 
 describe("taskEditorStore — pending subtasks and comments", () => {
+  let bridge
+
   beforeEach(() => {
-    mockBridgeIPC()
+    bridge = bridgeForEditor()
     setActivePinia(createPinia())
   })
 
@@ -651,25 +655,26 @@ describe("taskEditorStore — pending subtasks and comments", () => {
     editor.addPendingComment("hello")
     await editor.commit()
 
+    const createdId = editor.editingTaskId
+    expect(createdId).toBeTruthy()
     expect(calls).toEqual([
-      ["sub", "new-task", "a"],
-      ["sub", "new-task", "b"],
+      ["sub", createdId, "a"],
+      ["sub", createdId, "b"],
       ["done", "s-b", {done: true}],
-      ["com", "new-task", "hello"],
+      ["com", createdId, "hello"],
     ])
     expect(editor.pendingSubtasks).toEqual([])
   })
 
   it("attempts every item when one write fails and says how many were lost", async () => {
-    const {toasts} = await import("@/composables/useToasts")
     const {editor} = await setupStores()
     const created = []
-    window.BridgeIPC["subtasks:create"] = vi.fn(async (taskId, content) => {
+    window.BridgeIPC["subtasks:create"] = vi.fn(async (_taskId, content) => {
       if (content === "a") throw new Error("boom")
       created.push(content)
       return {subtasks: {upserted: [{id: `s-${content}`}]}}
     })
-    window.BridgeIPC["comments:create"] = vi.fn(async (taskId, content) => {
+    window.BridgeIPC["comments:create"] = vi.fn(async (_taskId, content) => {
       created.push(content)
       return {}
     })
@@ -682,13 +687,14 @@ describe("taskEditorStore — pending subtasks and comments", () => {
     await editor.commit()
 
     expect(created).toEqual(["b", "hello"])
-    expect(toasts.error).toHaveBeenCalledTimes(1)
+    expect(bridge["toast:publish"]).toHaveBeenCalledTimes(1)
+    expect(bridge["toast:publish"]).toHaveBeenCalledWith(expect.objectContaining({type: "error"}))
   })
 
   it("writes an item added while the others are being written", async () => {
     const {editor} = await setupStores()
     const created = []
-    window.BridgeIPC["subtasks:create"] = vi.fn(async (taskId, content) => {
+    window.BridgeIPC["subtasks:create"] = vi.fn(async (_taskId, content) => {
       created.push(content)
       if (content === "a") {
         editor.addPendingSubtask("late")
@@ -707,7 +713,7 @@ describe("taskEditorStore — pending subtasks and comments", () => {
   })
 
   it("retries a failed subtask after parent save without recreating the parent or successful subtasks [task-editor#subtask-draft]", async () => {
-    const {editor, tasks} = await setupStores()
+    const {editor} = await setupStores()
     const createSubtask = vi.fn(async (_taskId, content) => ({subtasks: {upserted: [{id: content}]}}))
     window.BridgeIPC["subtasks:create"] = createSubtask.mockRejectedValueOnce(new Error("boom"))
     editor.openNew({branchId: "main", milestoneId: null})
@@ -716,15 +722,16 @@ describe("taskEditorStore — pending subtasks and comments", () => {
     editor.addPendingSubtask("Save this")
 
     expect(await editor.commit()).toBe(false)
-    expect(editor.editingTaskId).toBe("new-task")
+    const createdId = editor.editingTaskId
+    expect(createdId).toBeTruthy()
     expect(editor.isDirty).toBe(true)
     expect(editor.pendingSubtasks.map((item) => item.content)).toEqual(["Try again"])
     expect(await editor.commit()).toBe(true)
-    expect(tasks.createTask).toHaveBeenCalledTimes(1)
+    expect(bridge["tasks:create"]).toHaveBeenCalledTimes(1)
     expect(createSubtask.mock.calls).toEqual([
-      ["new-task", "Try again"],
-      ["new-task", "Save this"],
-      ["new-task", "Try again"],
+      [createdId, "Try again"],
+      [createdId, "Save this"],
+      [createdId, "Try again"],
     ])
     expect(editor.pendingSubtasks).toEqual([])
   })
@@ -745,12 +752,13 @@ describe("taskEditorStore — pending subtasks and comments", () => {
     editor.updatePendingSubtask(id, {done: true})
 
     expect(await editor.commit()).toBe(false)
+    const createdId = editor.editingTaskId
     expect(editor.isDirty).toBe(true)
     expect(editor.pendingSubtasks).toEqual([expect.objectContaining({id, done: true})])
     editor.updatePendingSubtask(id, {content: "Revised child"})
     expect(await editor.commit()).toBe(true)
 
-    expect(createSubtask).toHaveBeenCalledExactlyOnceWith("new-task", "Child")
+    expect(createSubtask).toHaveBeenCalledExactlyOnceWith(createdId, "Child")
     expect(updateSubtask.mock.calls).toEqual([
       ["saved-child", {done: true}],
       ["saved-child", {content: "Revised child", done: true}],

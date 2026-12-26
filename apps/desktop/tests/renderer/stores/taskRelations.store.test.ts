@@ -3,25 +3,9 @@ import {ref} from "vue"
 import {createPinia, setActivePinia} from "pinia"
 import {beforeEach, describe, expect, it, vi} from "vitest"
 
-import {toasts} from "@/composables/useToasts"
 import {useTaskRelationsStore} from "../../../src/renderer/src/stores/task-relations"
 import {useTasksStore} from "../../../src/renderer/src/stores/tasks/tasks.store"
-import {Storage} from "../../../src/renderer/src/api"
 import {mockBridgeIPC} from "../../helpers/bridgeIPC"
-
-vi.mock("../../../src/renderer/src/utils/ui/toRawDeep", () => ({toRawDeep: (v) => v}))
-
-vi.mock("@/composables/useToasts", () => ({
-  toasts: {success: vi.fn(), error: vi.fn()},
-}))
-
-vi.mock("../../../src/renderer/src/api", () => ({
-  Storage: {
-    getAllTasks: vi.fn().mockResolvedValue([]),
-    getAllTaskRelations: vi.fn().mockResolvedValue([]),
-    setTaskRelations: vi.fn(),
-  },
-}))
 
 function makeTask(overrides = {}) {
   return {
@@ -57,10 +41,15 @@ function makeRelation(id, blockerId, blockedId, overrides = {}) {
 }
 
 describe("useTaskRelationsStore", () => {
+  let bridge
+
   beforeEach(() => {
-    mockBridgeIPC()
+    bridge = mockBridgeIPC({
+      "tasks:get-all": vi.fn().mockResolvedValue([]),
+      "relations:get-all": vi.fn().mockResolvedValue([]),
+      "relations:set": vi.fn(),
+    })
     setActivePinia(createPinia())
-    vi.clearAllMocks()
   })
 
   it.each(["ready_for_agent", "ready_to_merge"])("keeps %s blocking on both relation sides until resolved", (status) => {
@@ -161,7 +150,7 @@ describe("useTaskRelationsStore", () => {
     const relationsStore = useTaskRelationsStore()
 
     let resolveApi
-    Storage.setTaskRelations.mockImplementationOnce(
+    bridge["relations:set"].mockImplementationOnce(
       () =>
         new Promise((resolve) => {
           resolveApi = resolve
@@ -185,18 +174,18 @@ describe("useTaskRelationsStore", () => {
     await writePromise
 
     expect(relationsStore.relations.find((r) => r.blockerId === "A" && r.blockedId === "B")).toEqual(mainRow)
-    expect(Storage.setTaskRelations).toHaveBeenCalledWith("B", {blockedBy: ["A"], blocks: []})
+    expect(bridge["relations:set"]).toHaveBeenCalledWith("B", {blockedBy: ["A"], blocks: []})
 
     relationsStore.relations = []
-    Storage.setTaskRelations.mockRejectedValueOnce(new Error("write failed"))
+    bridge["relations:set"].mockRejectedValueOnce(new Error("write failed"))
     const beforeReject = structuredClone(relationsStore.relations)
 
     const result = await relationsStore.setTaskRelations("B", {blockedBy: ["A"], blocks: []})
 
     expect(result).toBe(false)
     expect(relationsStore.relations).toEqual(beforeReject)
-    expect(toasts.error).toHaveBeenCalled()
-    expect(Storage.setTaskRelations).toHaveBeenLastCalledWith("B", {blockedBy: ["A"], blocks: []})
+    expect(bridge["toast:publish"]).toHaveBeenCalledWith(expect.objectContaining({type: "error"}))
+    expect(bridge["relations:set"]).toHaveBeenLastCalledWith("B", {blockedBy: ["A"], blocks: []})
   })
 
   it("hands_the_api_a_plain_payload_that_survives_structuredClone_even_when_the_caller_passes_reactive_arrays", async () => {
@@ -204,12 +193,12 @@ describe("useTaskRelationsStore", () => {
     tasksStore.tasks = [makeTask({id: "A", branchId: "P"}), makeTask({id: "B", branchId: "P"})]
 
     const relationsStore = useTaskRelationsStore()
-    Storage.setTaskRelations.mockResolvedValueOnce({})
+    bridge["relations:set"].mockResolvedValueOnce({})
 
     const draft = ref({blockedBy: ["A"], blocks: []})
     await relationsStore.setTaskRelations("B", {blockedBy: draft.value.blockedBy, blocks: draft.value.blocks})
 
-    const payload = Storage.setTaskRelations.mock.calls[0][1]
+    const payload = bridge["relations:set"].mock.calls[0][1]
     expect(() => structuredClone(payload)).not.toThrow()
     expect(payload).toEqual({blockedBy: ["A"], blocks: []})
   })

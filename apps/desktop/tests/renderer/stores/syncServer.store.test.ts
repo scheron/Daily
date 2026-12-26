@@ -1,11 +1,10 @@
 // @ts-nocheck
 import {createPinia, setActivePinia} from "pinia"
-import {beforeEach, describe, expect, it, vi} from "vitest"
+import {afterEach, beforeEach, describe, expect, it, vi} from "vitest"
 
+import {useBaseModal} from "../../../src/renderer/src/composables/useBaseModal"
 import {mockBridgeIPC} from "../../helpers/bridgeIPC"
 import {makeAgent, makeAgentWindow, makeBinding, makeDevice} from "../../helpers/syncServerFixtures"
-
-vi.mock("../../../src/renderer/src/utils/ui/toRawDeep", () => ({toRawDeep: (v) => v}))
 
 const MISMATCH_CHANNEL = "sync-server:on-protocol-mismatch-changed"
 
@@ -36,14 +35,6 @@ describe("syncServerStore — the mismatch flag reaches the renderer without reo
     expect(bridge[MISMATCH_CHANNEL], `expected the store to subscribe to ${MISMATCH_CHANNEL} on creation`).toHaveBeenCalledTimes(1)
     return bridge[MISMATCH_CHANNEL].mock.calls[0][0]
   }
-
-  it("subscribes_TC-9_to_the_mismatch_channel_on_creation_so_a_later_broadcast_needs_no_reopen", async () => {
-    const bridge = bridgeWithState(null)
-    await getStore()
-
-    const listener = capturedMismatchListener(bridge)
-    expect(typeof listener).toBe("function")
-  })
 
   it("reflects_TC-9_a_mismatch_the_moment_the_subscribed_callback_fires_naming_both_versions", async () => {
     const bridge = bridgeWithState(null)
@@ -179,10 +170,14 @@ function flush() {
 }
 
 describe("syncServerStore — the agent list, the agent card and revoking an agent (TC-1 to TC-8)", () => {
-  beforeEach(async () => {
+  beforeEach(() => {
     setActivePinia(createPinia())
-    const {useBaseModal} = await import("../../../src/renderer/src/composables/useBaseModal")
-    useBaseModal().stack.value = []
+    useBaseModal().stack.value.splice(0)
+  })
+
+  afterEach(() => {
+    useBaseModal().stack.value.splice(0)
+    vi.restoreAllMocks()
   })
 
   async function getStore() {
@@ -192,9 +187,18 @@ describe("syncServerStore — the agent list, the agent card and revoking an age
     return store
   }
 
-  async function agentCardItems() {
-    const {useBaseModal} = await import("../../../src/renderer/src/composables/useBaseModal")
-    return useBaseModal().stack.value.filter((item) => item.props && "deviceName" in item.props)
+  function isAgentModalOpen() {
+    return useBaseModal("sync-server-approve-agent").isOpen.value
+  }
+
+  function openAgentModalEntries() {
+    return useBaseModal().stack.value.filter((modal) => modal.id === "sync-server-approve-agent" && !modal.closing)
+  }
+
+  function openAgentModalEntry() {
+    const entries = openAgentModalEntries()
+    expect(entries).toHaveLength(1)
+    return entries[0]
   }
 
   it("reflects_TC-1_the_accepts-agents_broadcast_live_without_a_reload", async () => {
@@ -334,17 +338,17 @@ describe("syncServerStore — the agent list, the agent card and revoking an age
     store.watchForApprovals()
     await flush()
 
-    let cards = await agentCardItems()
-    expect(cards).toHaveLength(1)
-    expect(cards[0].props.request).toEqual(requestQ)
-    expect(cards[0].props.deviceName).toBe("Gate Mac")
+    expect(isAgentModalOpen()).toBe(true)
+    const entry = openAgentModalEntry()
+    expect(entry.props.request).toEqual(requestQ)
+    expect(entry.props.deviceName).toBe("Gate Mac")
 
     const requestedListener = bridge[AGENT_REQUESTED_CHANNEL].mock.calls[0][0]
     requestedListener()
     await flush()
 
-    cards = await agentCardItems()
-    expect(cards).toHaveLength(1)
+    expect(isAgentModalOpen()).toBe(true)
+    expect(openAgentModalEntries()).toHaveLength(1)
     expect(bridge["sync-server:get-pending-agent-request"]).toHaveBeenCalledTimes(2)
 
     store.watchForApprovals()
@@ -361,12 +365,14 @@ describe("syncServerStore — the agent list, the agent card and revoking an age
 
     store.watchForApprovals()
     await flush()
-    expect(await agentCardItems()).toHaveLength(0)
+    expect(isAgentModalOpen()).toBe(false)
+    expect(openAgentModalEntries()).toHaveLength(0)
 
     const requestedListener = bridge[AGENT_REQUESTED_CHANNEL].mock.calls[0][0]
     requestedListener()
     await flush()
-    expect(await agentCardItems()).toHaveLength(0)
+    expect(isAgentModalOpen()).toBe(false)
+    expect(openAgentModalEntries()).toHaveLength(0)
   })
 
   it("re-reads_TC-43a_the_state_on_a_broadcast_and_shows_the_card_once_it_finds_a_binding", async () => {
@@ -390,11 +396,10 @@ describe("syncServerStore — the agent list, the agent card and revoking an age
 
     expect(bridge["sync-server:get-state"].mock.calls.length).toBeGreaterThan(callsBeforeBroadcast)
     expect(store.binding?.deviceName).toBe("Gate Mac")
-
-    const cards = await agentCardItems()
-    expect(cards).toHaveLength(1)
-    expect(cards[0].props.request).toEqual(requestQ)
-    expect(cards[0].props.deviceName).toBe("Gate Mac")
+    expect(isAgentModalOpen()).toBe(true)
+    const entry = openAgentModalEntry()
+    expect(entry.props.request).toEqual(requestQ)
+    expect(entry.props.deviceName).toBe("Gate Mac")
   })
 
   it("re-reads_TC-43b_the_state_on_a_broadcast_but_shows_no_card_while_still_unbound", async () => {
@@ -416,7 +421,8 @@ describe("syncServerStore — the agent list, the agent card and revoking an age
 
     expect(bridge["sync-server:get-state"].mock.calls.length).toBeGreaterThan(callsBeforeBroadcast)
     expect(store.binding).toBeNull()
-    expect(await agentCardItems()).toHaveLength(0)
+    expect(isAgentModalOpen()).toBe(false)
+    expect(openAgentModalEntries()).toHaveLength(0)
   })
 
   it("approves_TC-8a_an_agent_re-reads_the_list_and_closes_the_card", async () => {
@@ -438,12 +444,13 @@ describe("syncServerStore — the agent list, the agent card and revoking an age
     store.watchForApprovals()
     await flush()
 
-    const card = (await agentCardItems())[0]
-    await card.props.onApprove()
+    await openAgentModalEntry().props.onApprove()
+    await flush()
 
     expect(bridge["sync-server:approve-agent"]).toHaveBeenCalledWith("req-q", "482913")
     expect(callOrder.indexOf("approve-agent")).toBeLessThan(callOrder.lastIndexOf("list-agents"))
-    expect((await agentCardItems()).every((item) => item.closing)).toBe(true)
+    expect(isAgentModalOpen()).toBe(false)
+    expect(openAgentModalEntries()).toHaveLength(0)
   })
 
   it("declines_TC-8b_an_agent_without_re-reading_the_list_and_closes_the_card", async () => {
@@ -458,17 +465,18 @@ describe("syncServerStore — the agent list, the agent card and revoking an age
     await flush()
 
     const listAgentsCallsBefore = bridge["sync-server:list-agents"].mock.calls.length
-    const card = (await agentCardItems())[0]
-    await card.props.onDeny()
+    await openAgentModalEntry().props.onDeny()
+    await flush()
 
     expect(bridge["sync-server:deny-agent"]).toHaveBeenCalledWith("req-q")
     expect(bridge["sync-server:list-agents"].mock.calls.length).toBe(listAgentsCallsBefore)
-    expect((await agentCardItems()).every((item) => item.closing)).toBe(true)
+    expect(isAgentModalOpen()).toBe(false)
+    expect(openAgentModalEntries()).toHaveLength(0)
   })
 
-  it("logs_TC-8c_a_failed_approve_and_still_closes_the_card_with_nothing_shown", async () => {
+  it("handles_TC-8c_a_failed_approve_without_throwing_and_still_closes_the_card", async () => {
     const requestQ = makeAgentRequest({requestId: "req-q", code: "482913"})
-    bridgeForAgents({
+    const bridge = bridgeForAgents({
       "sync-server:get-state": vi.fn().mockResolvedValue({binding: makeBinding(), revoked: false, mismatch: null}),
       "sync-server:get-pending-agent-request": vi.fn().mockResolvedValue(requestQ),
       "sync-server:approve-agent": vi.fn().mockRejectedValue(new Error("expired")),
@@ -477,13 +485,14 @@ describe("syncServerStore — the agent list, the agent card and revoking an age
     store.watchForApprovals()
     await flush()
 
-    const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
-    const card = (await agentCardItems())[0]
-    await card.props.onApprove()
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    await openAgentModalEntry().props.onApprove()
+    await flush()
 
-    expect(consoleErrorSpy).toHaveBeenCalledWith("Failed to approve the agent:", expect.any(Error))
-    expect((await agentCardItems()).every((item) => item.closing)).toBe(true)
-    consoleErrorSpy.mockRestore()
+    expect(bridge["sync-server:approve-agent"]).toHaveBeenCalledWith("req-q", "482913")
+    expect(bridge["toast:publish"]).toHaveBeenCalledWith(expect.objectContaining({type: "error"}))
+    expect(isAgentModalOpen()).toBe(false)
+    expect(openAgentModalEntries()).toHaveLength(0)
   })
 })
 
@@ -578,5 +587,44 @@ describe("syncServerStore — where the connection to the server stands reaches 
 
     expect(store.connection).toBe("connected")
     expect(store.isReachable).toBe(true)
+  })
+})
+
+describe("syncServerStore — request logs", () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+  })
+
+  it("loads logs on demand sorted newest-first and stores serverIssue", async () => {
+    const getLogs = vi
+      .fn()
+      .mockResolvedValueOnce({
+        entries: [
+          {at: "2026-09-21T08:00:00.000Z", method: "GET", path: "/sync", status: 200, deviceName: "Mac", error: null},
+          {at: "2026-09-21T09:00:00.000Z", method: "POST", path: "/sync", status: 200, deviceName: "Mac", error: null},
+        ],
+        serverIssue: {kind: "outdated"},
+      })
+      .mockResolvedValueOnce({
+        entries: [],
+        serverIssue: {kind: "failed", message: "timeout"},
+      })
+    const bridge = bridgeForAgents({"sync-server:get-logs": getLogs})
+    const {useSyncServerStore} = await import("../../../src/renderer/src/stores/sync-server")
+    const store = useSyncServerStore()
+    await flush()
+
+    expect(bridge["sync-server:get-logs"]).not.toHaveBeenCalled()
+
+    await store.loadLogs()
+
+    expect(store.isLogsLoading).toBe(false)
+    expect(store.logs.map((entry) => entry.at)).toEqual(["2026-09-21T09:00:00.000Z", "2026-09-21T08:00:00.000Z"])
+    expect(store.serverIssue).toEqual({kind: "outdated"})
+
+    await store.loadLogs()
+
+    expect(store.logs).toEqual([])
+    expect(store.serverIssue).toEqual({kind: "failed", message: "timeout"})
   })
 })

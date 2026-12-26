@@ -10,15 +10,11 @@ import {useUiStore} from "../../../src/renderer/src/stores/ui"
 import {makeTask} from "../../helpers/boardDrag"
 import {mockBridgeIPC} from "../../helpers/bridgeIPC"
 
-vi.mock("../../../src/renderer/src/utils/ui/toRawDeep", () => ({
-  toRawDeep: (v) => v,
-}))
-
 describe("projectScopeStore", () => {
   let bridge
 
   beforeEach(() => {
-    bridge = mockBridgeIPC()
+    bridge = mockBridgeIPC({"settings:save": vi.fn().mockResolvedValue(undefined)})
     setActivePinia(createPinia())
   })
 

@@ -7,16 +7,6 @@ import {useTagsStore} from "../../../src/renderer/src/stores/tags"
 import {useTaskRelationsStore} from "../../../src/renderer/src/stores/task-relations"
 import {mockBridgeIPC} from "../../helpers/bridgeIPC"
 
-vi.mock("../../../src/renderer/src/utils/ui/toRawDeep", () => ({toRawDeep: (v) => v}))
-
-vi.mock("../../../src/renderer/src/api", () => ({
-  Storage: {
-    getTagList: vi.fn().mockResolvedValue([]),
-    createTag: vi.fn(),
-    deleteTag: vi.fn().mockResolvedValue(true),
-  },
-}))
-
 function makeTag(overrides = {}) {
   return {id: "tag-1", branchId: "main", name: "Work", color: "#000", createdAt: "", updatedAt: "", deletedAt: null, ...overrides}
 }

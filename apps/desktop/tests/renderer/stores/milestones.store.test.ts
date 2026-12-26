@@ -7,28 +7,18 @@ import {isMilestoneClosed} from "@daily/protocol"
 import {useMilestonesStore} from "../../../src/renderer/src/stores/milestones"
 import {useSettingsStore} from "../../../src/renderer/src/stores/settings"
 import {useTasksStore} from "../../../src/renderer/src/stores/tasks/tasks.store"
-import {Storage} from "../../../src/renderer/src/api"
 import {mockBridgeIPC} from "../../helpers/bridgeIPC"
 
-vi.mock("../../../src/renderer/src/utils/ui/toRawDeep", () => ({
-  toRawDeep: (v) => v,
-}))
-
-vi.mock("../../../src/renderer/src/api", () => ({
-  Storage: {
-    getAllTasks: vi.fn().mockResolvedValue([]),
-    getMilestoneList: vi.fn().mockResolvedValue([]),
-    createMilestone: vi.fn(),
-    updateMilestone: vi.fn(),
-    deleteMilestone: vi.fn(),
-    createTask: vi.fn().mockResolvedValue(null),
-    updateTask: vi.fn().mockResolvedValue(null),
-    deleteTask: vi.fn().mockResolvedValue(true),
-    moveTask: vi.fn().mockResolvedValue(null),
-    moveTaskByOrder: vi.fn().mockResolvedValue(null),
-    moveTaskToBranch: vi.fn().mockResolvedValue(true),
-  },
-}))
+function bridgeForMilestones(overrides = {}) {
+  return mockBridgeIPC({
+    "tasks:get-all": vi.fn().mockResolvedValue([]),
+    "milestones:get-many": vi.fn().mockResolvedValue([]),
+    "milestones:create": vi.fn(),
+    "milestones:update": vi.fn(),
+    "milestones:delete": vi.fn(),
+    ...overrides,
+  })
+}
 
 function makeMilestone(overrides = {}) {
   return {
@@ -67,10 +57,11 @@ function makeTask(overrides = {}) {
 }
 
 describe("milestonesStore — progress scoped alongside the collection's own selectors", () => {
+  let bridge
+
   beforeEach(() => {
-    mockBridgeIPC()
+    bridge = bridgeForMilestones()
     setActivePinia(createPinia())
-    vi.clearAllMocks()
   })
 
   it.each(["ready_for_agent", "ready_to_merge"])("keeps a milestone open while %s work remains", (status) => {
@@ -92,7 +83,7 @@ describe("milestonesStore — progress scoped alongside the collection's own sel
     const day = "2026-09-14"
     const m1 = makeMilestone({id: "m1", branchId: "main"})
     const m2 = makeMilestone({id: "m2", branchId: "other"})
-    Storage.getMilestoneList.mockResolvedValueOnce([m1, m2])
+    bridge["milestones:get-many"].mockResolvedValueOnce([m1, m2])
 
     const milestonesStore = useMilestonesStore()
     await milestonesStore.getMilestoneList()
@@ -106,7 +97,7 @@ describe("milestonesStore — progress scoped alongside the collection's own sel
       makeTask({id: "p2-backlog", branchId: "other", status: "backlog", scheduled: null}),
       makeTask({id: "p2-m2-a", branchId: "other", milestoneId: "m2", status: "in_progress", scheduled: {date: day, time: "", timezone: "UTC"}}),
     ]
-    Storage.getAllTasks.mockResolvedValueOnce(tasks)
+    bridge["tasks:get-all"].mockResolvedValueOnce(tasks)
 
     const tasksStore = useTasksStore()
     const settingsStore = useSettingsStore()
@@ -132,27 +123,28 @@ describe("milestonesStore — progress scoped alongside the collection's own sel
 })
 
 describe("milestonesStore writes — one IPC call, no list reread", () => {
+  let bridge
+
   beforeEach(() => {
-    mockBridgeIPC()
+    bridge = bridgeForMilestones()
     setActivePinia(createPinia())
-    vi.clearAllMocks()
   })
 
   it("createMilestone makes one call and reads no list", async () => {
     const created = makeMilestone({id: "m1", name: "Launch"})
-    Storage.createMilestone.mockResolvedValueOnce({milestones: {upserted: [created]}})
+    bridge["milestones:create"].mockResolvedValueOnce({milestones: {upserted: [created]}})
 
     const milestonesStore = useMilestonesStore()
     const result = await milestonesStore.createMilestone("Launch", null, "main")
 
     expect(result?.id).toBe("m1")
-    expect(Storage.createMilestone).toHaveBeenCalledTimes(1)
-    expect(Storage.getMilestoneList).not.toHaveBeenCalled()
+    expect(bridge["milestones:create"]).toHaveBeenCalledTimes(1)
+    expect(bridge["milestones:get-many"]).not.toHaveBeenCalled()
   })
 
   it("createMilestone holds the created milestone in memory before the storage broadcast arrives", async () => {
     const created = makeMilestone({id: "m1", name: "Launch"})
-    Storage.createMilestone.mockResolvedValueOnce({milestones: {upserted: [created]}})
+    bridge["milestones:create"].mockResolvedValueOnce({milestones: {upserted: [created]}})
 
     const milestonesStore = useMilestonesStore()
     await milestonesStore.createMilestone("Launch", null, "main")
@@ -162,24 +154,24 @@ describe("milestonesStore writes — one IPC call, no list reread", () => {
 
   it("updateMilestone makes one call and reads no list", async () => {
     const updated = makeMilestone({id: "m1", name: "Renamed"})
-    Storage.updateMilestone.mockResolvedValueOnce({milestones: {upserted: [updated]}})
+    bridge["milestones:update"].mockResolvedValueOnce({milestones: {upserted: [updated]}})
 
     const milestonesStore = useMilestonesStore()
     const result = await milestonesStore.updateMilestone("m1", {name: "Renamed"})
 
     expect(result?.name).toBe("Renamed")
-    expect(Storage.updateMilestone).toHaveBeenCalledTimes(1)
-    expect(Storage.getMilestoneList).not.toHaveBeenCalled()
+    expect(bridge["milestones:update"]).toHaveBeenCalledTimes(1)
+    expect(bridge["milestones:get-many"]).not.toHaveBeenCalled()
   })
 
   it("deleteMilestone makes one call and reads no list", async () => {
-    Storage.deleteMilestone.mockResolvedValueOnce({milestones: {removed: ["m1"]}})
+    bridge["milestones:delete"].mockResolvedValueOnce({milestones: {removed: ["m1"]}})
 
     const milestonesStore = useMilestonesStore()
     const result = await milestonesStore.deleteMilestone("m1")
 
     expect(result).toBe(true)
-    expect(Storage.deleteMilestone).toHaveBeenCalledTimes(1)
-    expect(Storage.getMilestoneList).not.toHaveBeenCalled()
+    expect(bridge["milestones:delete"]).toHaveBeenCalledTimes(1)
+    expect(bridge["milestones:get-many"]).not.toHaveBeenCalled()
   })
 })

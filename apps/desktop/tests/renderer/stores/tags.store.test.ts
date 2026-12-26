@@ -3,33 +3,27 @@ import {createPinia, setActivePinia} from "pinia"
 import {beforeEach, describe, expect, it, vi} from "vitest"
 
 import {useTagsStore} from "../../../src/renderer/src/stores/tags"
-import {Storage} from "../../../src/renderer/src/api"
 import {mockBridgeIPC} from "../../helpers/bridgeIPC"
-
-vi.mock("../../../src/renderer/src/utils/ui/toRawDeep", () => ({toRawDeep: (v) => v}))
-
-vi.mock("../../../src/renderer/src/api", () => ({
-  Storage: {
-    getTagList: vi.fn().mockResolvedValue([]),
-    createTag: vi.fn(),
-    deleteTag: vi.fn().mockResolvedValue(true),
-  },
-}))
 
 function makeTag(overrides = {}) {
   return {id: "tag-1", name: "Work", color: "#000", createdAt: "", updatedAt: "", deletedAt: null, ...overrides}
 }
 
 describe("tagsStore", () => {
+  let bridge
+
   beforeEach(() => {
-    mockBridgeIPC()
+    bridge = mockBridgeIPC({
+      "tags:get-many": vi.fn().mockResolvedValue([]),
+      "tags:create": vi.fn(),
+      "tags:delete": vi.fn().mockResolvedValue(true),
+    })
     setActivePinia(createPinia())
-    vi.clearAllMocks()
   })
 
   it("createTag pushes to local array", async () => {
     const tag = makeTag()
-    Storage.createTag.mockResolvedValueOnce(tag)
+    bridge["tags:create"].mockResolvedValueOnce(tag)
 
     const store = useTagsStore()
     await store.createTag("Work", "#000")
@@ -42,15 +36,16 @@ describe("tagsStore", () => {
     const tag = makeTag({branchId: "main"})
     let onStorageChanged = null
 
-    mockBridgeIPC({"storage:on-changed": vi.fn((handler) => (onStorageChanged = handler))})
+    bridge = mockBridgeIPC({
+      "storage:on-changed": vi.fn((handler) => (onStorageChanged = handler)),
+      "tags:create": vi.fn(async () => {
+        onStorageChanged({tags: {upserted: [tag]}})
+        return tag
+      }),
+    })
 
     const {useStorageChangesStore} = await import("../../../src/renderer/src/stores/storage-changes")
     useStorageChangesStore()
-
-    Storage.createTag.mockImplementationOnce(async () => {
-      onStorageChanged({tags: {upserted: [tag]}})
-      return tag
-    })
 
     const store = useTagsStore()
     await store.createTag("Work", "#000", "main")
@@ -59,7 +54,7 @@ describe("tagsStore", () => {
   })
 
   it("deleteTag removes from local array", async () => {
-    Storage.createTag.mockResolvedValueOnce(makeTag())
+    bridge["tags:create"].mockResolvedValueOnce(makeTag())
 
     const store = useTagsStore()
     await store.createTag("Work", "#000")

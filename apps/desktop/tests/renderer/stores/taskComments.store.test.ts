@@ -2,24 +2,8 @@
 import {createPinia, setActivePinia} from "pinia"
 import {beforeEach, describe, expect, it, vi} from "vitest"
 
-import {toasts} from "@/composables/useToasts"
 import {useTaskCommentsStore} from "../../../src/renderer/src/stores/task-comments"
-import {Storage} from "../../../src/renderer/src/api"
 import {mockBridgeIPC} from "../../helpers/bridgeIPC"
-
-vi.mock("@/composables/useToasts", () => ({
-  toasts: {success: vi.fn(), error: vi.fn()},
-}))
-
-vi.mock("../../../src/renderer/src/api", () => ({
-  Storage: {
-    getTaskComments: vi.fn().mockResolvedValue([]),
-    getTaskCommentCounts: vi.fn().mockResolvedValue({}),
-    createTaskComment: vi.fn(),
-    updateTaskComment: vi.fn(),
-    deleteTaskComment: vi.fn(),
-  },
-}))
 
 function makeComment(id, taskId, overrides = {}) {
   return {
@@ -41,17 +25,22 @@ async function flushCounts() {
 }
 
 describe("useTaskCommentsStore", () => {
+  let bridge
+
   beforeEach(() => {
-    mockBridgeIPC()
+    bridge = mockBridgeIPC({
+      "comments:get-by-task": vi.fn().mockResolvedValue([]),
+      "comments:get-counts": vi.fn().mockResolvedValue({}),
+      "comments:create": vi.fn(),
+      "comments:update": vi.fn(),
+      "comments:delete": vi.fn(),
+    })
     setActivePinia(createPinia())
-    vi.clearAllMocks()
-    Storage.getTaskComments.mockResolvedValue([])
-    Storage.getTaskCommentCounts.mockResolvedValue({})
   })
 
   it("reads_a_tasks_thread_once_and_tells_an_empty_thread_apart_from_one_never_read", async () => {
     const store = useTaskCommentsStore()
-    Storage.getTaskComments.mockResolvedValue([makeComment("c1", "t1"), makeComment("c2", "t1")])
+    bridge["comments:get-by-task"].mockResolvedValue([makeComment("c1", "t1"), makeComment("c2", "t1")])
 
     expect(store.isLoaded("t1")).toBe(false)
     expect(store.commentsOf("t1")).toEqual([])
@@ -62,18 +51,18 @@ describe("useTaskCommentsStore", () => {
     expect(store.commentsOf("t1").map((c) => c.id)).toEqual(["c1", "c2"])
 
     await store.loadComments("t1")
-    expect(Storage.getTaskComments).toHaveBeenCalledTimes(1)
+    expect(bridge["comments:get-by-task"]).toHaveBeenCalledTimes(1)
 
     await store.loadComments("t1", {force: true})
-    expect(Storage.getTaskComments).toHaveBeenCalledTimes(2)
+    expect(bridge["comments:get-by-task"]).toHaveBeenCalledTimes(2)
   })
 
   it("keeps_each_tasks_thread_to_itself", async () => {
     const store = useTaskCommentsStore()
 
-    Storage.getTaskComments.mockResolvedValueOnce([makeComment("a1", "t1")])
+    bridge["comments:get-by-task"].mockResolvedValueOnce([makeComment("a1", "t1")])
     await store.loadComments("t1")
-    Storage.getTaskComments.mockResolvedValueOnce([makeComment("b1", "t2"), makeComment("b2", "t2")])
+    bridge["comments:get-by-task"].mockResolvedValueOnce([makeComment("b1", "t2"), makeComment("b2", "t2")])
     await store.loadComments("t2")
 
     expect(store.commentsOf("t1").map((c) => c.id)).toEqual(["a1"])
@@ -83,7 +72,7 @@ describe("useTaskCommentsStore", () => {
   it("orders_a_thread_oldest_first_and_keeps_the_written_order_for_comments_sharing_a_timestamp", async () => {
     const store = useTaskCommentsStore()
     const sameInstant = "2026-01-02T00:00:00.000Z"
-    Storage.getTaskComments.mockResolvedValue([
+    bridge["comments:get-by-task"].mockResolvedValue([
       makeComment("second", "t1", {createdAt: sameInstant}),
       makeComment("third", "t1", {createdAt: sameInstant}),
       makeComment("first", "t1", {createdAt: "2026-01-01T00:00:00.000Z"}),
@@ -98,17 +87,17 @@ describe("useTaskCommentsStore", () => {
     const store = useTaskCommentsStore()
     await store.loadComments("t1")
 
-    Storage.createTaskComment.mockResolvedValue({comments: {upserted: [makeComment("c1", "t1", {content: "hello"})]}})
+    bridge["comments:create"].mockResolvedValue({comments: {upserted: [makeComment("c1", "t1", {content: "hello"})]}})
     expect(await store.addComment("t1", "hello")).toBe(true)
     expect(store.commentsOf("t1").map((c) => c.content)).toEqual(["hello"])
 
-    Storage.updateTaskComment.mockResolvedValue({
+    bridge["comments:update"].mockResolvedValue({
       comments: {upserted: [makeComment("c1", "t1", {content: "hello, revised", updatedAt: "2026-01-02T00:00:00.000Z"})]},
     })
     expect(await store.editComment("c1", "hello, revised")).toBe(true)
     expect(store.commentsOf("t1").map((c) => c.content)).toEqual(["hello, revised"])
 
-    Storage.deleteTaskComment.mockResolvedValue({comments: {removed: ["c1"]}})
+    bridge["comments:delete"].mockResolvedValue({comments: {removed: ["c1"]}})
     expect(await store.removeComment("c1")).toBe(true)
     expect(store.commentsOf("t1")).toEqual([])
   })
@@ -117,16 +106,16 @@ describe("useTaskCommentsStore", () => {
     const store = useTaskCommentsStore()
     await store.loadComments("t1")
 
-    Storage.createTaskComment.mockResolvedValue({})
+    bridge["comments:create"].mockResolvedValue({})
     expect(await store.addComment("t1", "   ")).toBe(true)
     expect(store.commentsOf("t1")).toEqual([])
   })
 
   it("keeps a live comment when whitespace cannot be written", async () => {
     const store = useTaskCommentsStore()
-    Storage.getTaskComments.mockResolvedValue([makeComment("c1", "t1")])
+    bridge["comments:get-by-task"].mockResolvedValue([makeComment("c1", "t1")])
     await store.loadComments("t1")
-    Storage.updateTaskComment.mockResolvedValue({})
+    bridge["comments:update"].mockResolvedValue({})
 
     expect(await store.editComment("c1", "  \n ")).toBe(false)
     expect(store.commentsOf("t1").map((comment) => comment.content)).toEqual(["c1"])
@@ -134,31 +123,35 @@ describe("useTaskCommentsStore", () => {
 
   it("reads_a_tasks_thread_before_writing_the_first_comment_on_it", async () => {
     const store = useTaskCommentsStore()
-    Storage.getTaskComments.mockResolvedValue([makeComment("existing", "t1")])
-    Storage.createTaskComment.mockResolvedValue({comments: {upserted: [makeComment("fresh", "t1")]}})
+    bridge["comments:get-by-task"].mockResolvedValue([makeComment("existing", "t1")])
+    bridge["comments:create"].mockResolvedValue({comments: {upserted: [makeComment("fresh", "t1")]}})
 
     await store.addComment("t1", "fresh")
 
-    expect(Storage.getTaskComments).toHaveBeenCalledWith("t1")
+    expect(bridge["comments:get-by-task"]).toHaveBeenCalledWith("t1")
     expect(store.commentsOf("t1").map((c) => c.id)).toEqual(["existing", "fresh"])
   })
 
   it("reports_a_failed_write_without_changing_the_collection", async () => {
     const store = useTaskCommentsStore()
-    vi.spyOn(console, "error").mockImplementation(() => {})
-    Storage.getTaskComments.mockResolvedValue([makeComment("c1", "t1")])
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {})
+    bridge["comments:get-by-task"].mockResolvedValue([makeComment("c1", "t1")])
     await store.loadComments("t1")
 
-    Storage.updateTaskComment.mockRejectedValue(new Error("main is down"))
+    bridge["comments:update"].mockRejectedValue(new Error("main is down"))
 
-    expect(await store.editComment("c1", "never lands")).toBe(false)
-    expect(store.commentsOf("t1").map((c) => c.content)).toEqual(["c1"])
-    expect(toasts.error).toHaveBeenCalled()
+    try {
+      expect(await store.editComment("c1", "never lands")).toBe(false)
+      expect(store.commentsOf("t1").map((c) => c.content)).toEqual(["c1"])
+      expect(bridge["toast:publish"]).toHaveBeenCalledWith(expect.objectContaining({type: "error"}))
+    } finally {
+      consoleError.mockRestore()
+    }
   })
 
   it("folds_a_broadcast_into_a_thread_it_holds_and_drops_one_for_a_task_it_has_never_read", async () => {
     const store = useTaskCommentsStore()
-    Storage.getTaskComments.mockResolvedValue([makeComment("c1", "t1")])
+    bridge["comments:get-by-task"].mockResolvedValue([makeComment("c1", "t1")])
     await store.loadComments("t1")
 
     store.applyBroadcast({comments: {upserted: [makeComment("c2", "t1", {content: "from another window"})]}})
@@ -174,7 +167,7 @@ describe("useTaskCommentsStore", () => {
 
   it("takes_a_comment_out_of_the_thread_when_a_broadcast_upserts_it_already_tombstoned", async () => {
     const store = useTaskCommentsStore()
-    Storage.getTaskComments.mockResolvedValue([makeComment("c1", "t1")])
+    bridge["comments:get-by-task"].mockResolvedValue([makeComment("c1", "t1")])
     await store.loadComments("t1")
 
     store.applyBroadcast({comments: {upserted: [makeComment("c1", "t1", {deletedAt: "2026-02-01T00:00:00.000Z"})]}})
@@ -184,7 +177,7 @@ describe("useTaskCommentsStore", () => {
 
   it("keeps_the_thread_of_a_task_that_was_only_soft-deleted_so_a_restore_finds_it_again", async () => {
     const store = useTaskCommentsStore()
-    Storage.getTaskComments.mockResolvedValue([makeComment("c1", "t1")])
+    bridge["comments:get-by-task"].mockResolvedValue([makeComment("c1", "t1")])
     await store.loadComments("t1")
 
     store.applyBroadcast({tasks: {removed: ["t1"]}})
@@ -195,7 +188,7 @@ describe("useTaskCommentsStore", () => {
 
   it("counts_every_tasks_thread_without_reading_any_of_them", async () => {
     const store = useTaskCommentsStore()
-    Storage.getTaskCommentCounts.mockResolvedValue({t1: 3})
+    bridge["comments:get-counts"].mockResolvedValue({t1: 3})
 
     await store.loadCommentCounts()
 
@@ -206,20 +199,20 @@ describe("useTaskCommentsStore", () => {
 
   it("recounts_when_a_broadcast_adds_or_removes_a_comment_and_leaves_the_counts_alone_otherwise", async () => {
     const store = useTaskCommentsStore()
-    Storage.getTaskCommentCounts.mockResolvedValue({t1: 1})
+    bridge["comments:get-counts"].mockResolvedValue({t1: 1})
     await store.loadCommentCounts()
 
-    Storage.getTaskCommentCounts.mockResolvedValue({t1: 2})
+    bridge["comments:get-counts"].mockResolvedValue({t1: 2})
     store.applyBroadcast({comments: {upserted: [makeComment("c2", "t1")]}})
     await flushCounts()
     expect(store.commentCountOf("t1")).toBe(2)
 
-    Storage.getTaskCommentCounts.mockResolvedValue({})
+    bridge["comments:get-counts"].mockResolvedValue({})
     store.applyBroadcast({comments: {removed: ["c1", "c2"]}})
     await flushCounts()
     expect(store.commentCountOf("t1")).toBe(0)
 
-    Storage.getTaskCommentCounts.mockResolvedValue({t1: 99})
+    bridge["comments:get-counts"].mockResolvedValue({t1: 99})
     store.applyBroadcast({tasks: {upserted: []}, milestones: {removed: ["m1"]}})
     await flushCounts()
     expect(store.commentCountOf("t1")).toBe(0)
@@ -232,6 +225,6 @@ describe("useTaskCommentsStore", () => {
     store.applyBroadcast({comments: {removed: ["c1"]}})
     await flushCounts()
 
-    expect(Storage.getTaskCommentCounts).not.toHaveBeenCalled()
+    expect(bridge["comments:get-counts"]).not.toHaveBeenCalled()
   })
 })

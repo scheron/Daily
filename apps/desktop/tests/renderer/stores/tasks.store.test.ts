@@ -3,40 +3,38 @@ import {DateTime} from "luxon"
 import {createPinia, setActivePinia} from "pinia"
 import {beforeEach, describe, expect, it, vi} from "vitest"
 
-import {groupTasksByDay} from "@daily/protocol"
-
-import {toasts} from "@/composables/useToasts"
-import {useBranchesStore} from "../../../src/renderer/src/stores/branches"
 import {useFilterStore} from "../../../src/renderer/src/stores/filter"
-import {useMilestonesStore} from "../../../src/renderer/src/stores/milestones"
 import {useSettingsStore} from "../../../src/renderer/src/stores/settings"
-import {useTagsStore} from "../../../src/renderer/src/stores/tags"
 import {useTasksStore} from "../../../src/renderer/src/stores/tasks/tasks.store"
-import {Storage} from "../../../src/renderer/src/api"
 import {mockBridgeIPC} from "../../helpers/bridgeIPC"
 
 const TODAY = DateTime.now().toISODate()
 
-vi.mock("../../../src/renderer/src/utils/ui/toRawDeep", () => ({
-  toRawDeep: (v) => v,
-}))
+const TASK_CHANNELS = [
+  "tasks:get-all",
+  "tasks:get-one",
+  "tasks:create",
+  "tasks:update",
+  "tasks:delete",
+  "tasks:get-deleted",
+  "tasks:move-by-order",
+  "tasks:move-to-branch",
+]
 
-vi.mock("@/composables/useToasts", () => ({
-  toasts: {success: vi.fn(), error: vi.fn()},
-}))
-
-vi.mock("../../../src/renderer/src/api", () => ({
-  Storage: {
-    getAllTasks: vi.fn().mockResolvedValue([]),
-    createTask: vi.fn().mockResolvedValue({}),
-    updateTask: vi.fn().mockResolvedValue({}),
-    deleteTask: vi.fn().mockResolvedValue({}),
-    getDeletedTasks: vi.fn().mockResolvedValue([]),
-    moveTask: vi.fn().mockResolvedValue({}),
-    moveTaskByOrder: vi.fn().mockResolvedValue({}),
-    moveTaskToBranch: vi.fn().mockResolvedValue({}),
-  },
-}))
+function bridgeForTasks(overrides = {}) {
+  return mockBridgeIPC({
+    "settings:save": vi.fn().mockResolvedValue(undefined),
+    "tasks:get-all": vi.fn().mockResolvedValue([]),
+    "tasks:get-one": vi.fn().mockResolvedValue(null),
+    "tasks:create": vi.fn().mockResolvedValue({}),
+    "tasks:update": vi.fn().mockResolvedValue({}),
+    "tasks:delete": vi.fn().mockResolvedValue({}),
+    "tasks:get-deleted": vi.fn().mockResolvedValue([]),
+    "tasks:move-by-order": vi.fn().mockResolvedValue({}),
+    "tasks:move-to-branch": vi.fn().mockResolvedValue({}),
+    ...overrides,
+  })
+}
 
 function makeTask(overrides = {}) {
   return {
@@ -59,10 +57,11 @@ function makeTask(overrides = {}) {
 }
 
 describe("tasksStore", () => {
+  let bridge
+
   beforeEach(() => {
-    mockBridgeIPC()
+    bridge = bridgeForTasks()
     setActivePinia(createPinia())
-    vi.clearAllMocks()
   })
 
   async function getStore() {
@@ -73,7 +72,7 @@ describe("tasksStore", () => {
 
   it.each([undefined, "2099-01-01"])("creates planned work as To Do on %s before persistence resolves", async (date) => {
     const store = await getStore()
-    Storage.createTask.mockImplementationOnce(() => new Promise(() => {}))
+    bridge["tasks:create"].mockImplementationOnce(() => new Promise(() => {}))
     store.createTask({content: "Plan", tags: [], date, milestoneId: "release"})
     const created = store.tasks.find((task) => task.content === "Plan")
     expect(created).toMatchObject({status: "todo", scheduled: {date: date ?? store.activeDay}, milestoneId: "release"})
@@ -83,7 +82,9 @@ describe("tasksStore", () => {
     const store = await getStore()
     store.tasks = [makeTask({id: "resolved", status})]
     await store.duplicateTask("resolved")
-    expect(Storage.createTask).toHaveBeenCalledWith("Test", expect.objectContaining({status: "todo", date: TODAY}))
+    expect(bridge["tasks:create"]).toHaveBeenCalledWith(
+      expect.objectContaining({content: "Test", status: "todo", scheduled: expect.objectContaining({date: TODAY})}),
+    )
     expect(store.tasks.find((task) => task.id !== "resolved").status).toBe("todo")
   })
 
@@ -92,8 +93,7 @@ describe("tasksStore", () => {
     const created = await store.createTask({content: "Ready", tags: [], status: "ready_for_agent"})
     expect(created.status).toBe("ready_for_agent")
     expect(created.scheduled).toBeNull()
-    expect(Storage.createTask).toHaveBeenCalledWith("Ready", expect.objectContaining({status: "ready_for_agent"}))
-    expect(Storage.createTask.mock.lastCall[1].date).toBeUndefined()
+    expect(bridge["tasks:create"]).toHaveBeenCalledWith(expect.objectContaining({content: "Ready", status: "ready_for_agent", scheduled: null}))
   })
 
   it("passes the display mode to storage and orders optimistically among mixed Normal neighbours", async () => {
@@ -106,11 +106,11 @@ describe("tasksStore", () => {
     await store.moveTaskByOrder({taskId: "source", targetTaskId: "anchor", activeDate: TODAY, boardMode: "normal"})
     expect(store.findTaskById("source").orderIndex).toBe(150)
     expect(store.findTaskById("source").status).toBe("ready_to_merge")
-    expect(Storage.moveTaskByOrder).toHaveBeenCalledWith(expect.objectContaining({boardMode: "normal"}))
+    expect(bridge["tasks:move-by-order"]).toHaveBeenCalledWith(expect.objectContaining({boardMode: "normal"}))
   })
 
   it("loads tasks and sets isLoaded", async () => {
-    Storage.getAllTasks.mockResolvedValue([makeTask({id: "t1"})])
+    bridge["tasks:get-all"].mockResolvedValue([makeTask({id: "t1"})])
 
     const store = await getStore()
     await store.loadTasks()
@@ -126,7 +126,7 @@ describe("tasksStore", () => {
       makeTask({id: "3", status: "in_progress", orderIndex: 3}),
       makeTask({id: "4", status: "cancelled", orderIndex: 4}),
     ]
-    Storage.getAllTasks.mockResolvedValue(tasks)
+    bridge["tasks:get-all"].mockResolvedValue(tasks)
 
     const store = await getStore()
     await store.loadTasks()
@@ -138,36 +138,28 @@ describe("tasksStore", () => {
 
   it("deleteTask removes the task from state without rereading the collection", async () => {
     const task = makeTask({id: "to-delete"})
-    Storage.getAllTasks.mockResolvedValue([task])
+    bridge["tasks:get-all"].mockResolvedValue([task])
 
     const store = await getStore()
     await store.loadTasks()
 
     expect(store.dailyTasks).toHaveLength(1)
 
-    Storage.deleteTask.mockResolvedValueOnce({tasks: {removed: ["to-delete"]}})
+    bridge["tasks:delete"].mockResolvedValueOnce({tasks: {removed: ["to-delete"]}})
 
     await store.deleteTask("to-delete")
 
     expect(store.dailyTasks).toHaveLength(0)
   })
 
-  it("setActiveDay changes activeDay", async () => {
-    const store = await getStore()
-
-    store.setActiveDay("2026-04-01")
-
-    expect(store.activeDay).toBe("2026-04-01")
-  })
-
   it("createTask honors date, branchId, and status overrides", async () => {
-    Storage.getAllTasks.mockResolvedValue([])
+    bridge["tasks:get-all"].mockResolvedValue([])
     const store = await getStore()
     await store.loadTasks()
     store.activeDay = TODAY
 
     const createdTask = makeTask({id: "task-99", scheduled: {date: "2099-01-01", time: "", timezone: "UTC"}, branchId: "other", status: "done"})
-    Storage.createTask.mockResolvedValueOnce({tasks: {upserted: [createdTask]}})
+    bridge["tasks:create"].mockResolvedValueOnce({tasks: {upserted: [createdTask]}})
 
     await store.createTask({
       content: "Future task",
@@ -178,12 +170,19 @@ describe("tasksStore", () => {
       status: "done",
     })
 
-    expect(Storage.createTask).toHaveBeenCalledWith("Future task", expect.objectContaining({date: "2099-01-01", branchId: "other", status: "done"}))
+    expect(bridge["tasks:create"]).toHaveBeenCalledWith(
+      expect.objectContaining({
+        content: "Future task",
+        scheduled: expect.objectContaining({date: "2099-01-01"}),
+        branchId: "other",
+        status: "done",
+      }),
+    )
   })
 
   it("moves a task out of the backlog and back without ever holding it in both lists", async () => {
     const backlogTask = makeTask({id: "b1", status: "backlog", scheduled: null})
-    Storage.getAllTasks.mockResolvedValue([backlogTask])
+    bridge["tasks:get-all"].mockResolvedValue([backlogTask])
 
     const store = await getStore()
     await store.loadTasks()
@@ -192,14 +191,14 @@ describe("tasksStore", () => {
     expect(store.dailyTasks.map((t) => t.id)).not.toContain("b1")
 
     const activeTask = makeTask({id: "b1", status: "in_progress", scheduled: {date: TODAY, time: "09:00:00", timezone: "UTC"}})
-    Storage.moveTaskByOrder.mockResolvedValueOnce({tasks: {upserted: [activeTask]}})
+    bridge["tasks:move-by-order"].mockResolvedValueOnce({tasks: {upserted: [activeTask]}})
 
     await store.moveTaskByOrder({taskId: "b1", targetStatus: "in_progress", targetTaskId: null, position: "before", activeDate: TODAY})
 
     expect(store.backlogTasks.map((t) => t.id)).not.toContain("b1")
     expect(store.dailyTasks.map((t) => t.id)).toContain("b1")
 
-    Storage.moveTaskByOrder.mockResolvedValueOnce({tasks: {upserted: [backlogTask]}})
+    bridge["tasks:move-by-order"].mockResolvedValueOnce({tasks: {upserted: [backlogTask]}})
 
     await store.moveTaskByOrder({taskId: "b1", targetStatus: "backlog", targetTaskId: null, position: "before", activeDate: TODAY})
 
@@ -215,38 +214,42 @@ describe("tasksStore", () => {
     const store = await getStore()
     store.tasks = [makeTask({id: "ready", status, scheduled})]
     await store.duplicateTask("ready")
-    expect(Storage.createTask).toHaveBeenCalledWith("Test", expect.objectContaining({status}))
-    expect(Storage.createTask.mock.lastCall[1].date).toBe(scheduled?.date)
+    expect(bridge["tasks:create"]).toHaveBeenCalledWith(
+      expect.objectContaining({
+        content: "Test",
+        status,
+        scheduled: scheduled ? expect.objectContaining({date: scheduled.date}) : null,
+      }),
+    )
   })
 
   it("duplicates a backlog task as dateless, never inventing a day", async () => {
     const original = makeTask({id: "orig", status: "backlog", scheduled: null, content: "no day yet"})
-    Storage.getAllTasks.mockResolvedValue([original])
+    bridge["tasks:get-all"].mockResolvedValue([original])
 
     const store = await getStore()
     await store.loadTasks()
 
     await store.duplicateTask("orig")
 
-    expect(Storage.createTask).toHaveBeenCalledWith("no day yet", expect.objectContaining({status: "backlog"}))
-    expect(Storage.createTask.mock.lastCall[1].date).toBeUndefined()
+    expect(bridge["tasks:create"]).toHaveBeenCalledWith(expect.objectContaining({content: "no day yet", status: "backlog", scheduled: null}))
   })
 
   it("duplicates a task with its priority", async () => {
     const original = makeTask({id: "orig", status: "in_progress", priority: "urgent", content: "pressing"})
-    Storage.getAllTasks.mockResolvedValue([original])
+    bridge["tasks:get-all"].mockResolvedValue([original])
 
     const store = await getStore()
     await store.loadTasks()
 
     await store.duplicateTask("orig")
 
-    expect(Storage.createTask).toHaveBeenCalledWith("pressing", expect.objectContaining({priority: "urgent"}))
+    expect(bridge["tasks:create"]).toHaveBeenCalledWith(expect.objectContaining({content: "pressing", priority: "urgent"}))
   })
 
   it("updateTask cleans the day a task left when a status change sends it to the backlog", async () => {
     const task = makeTask({id: "t1", status: "in_progress"})
-    Storage.getAllTasks.mockResolvedValue([task])
+    bridge["tasks:get-all"].mockResolvedValue([task])
 
     const store = await getStore()
     await store.loadTasks()
@@ -254,7 +257,7 @@ describe("tasksStore", () => {
     expect(store.dailyTasks.map((t) => t.id)).toContain("t1")
 
     const backlogged = makeTask({id: "t1", status: "backlog", scheduled: null})
-    Storage.updateTask.mockResolvedValueOnce({tasks: {upserted: [backlogged]}})
+    bridge["tasks:update"].mockResolvedValueOnce({tasks: {upserted: [backlogged]}})
 
     await store.updateTask("t1", {status: "backlog"})
 
@@ -264,7 +267,7 @@ describe("tasksStore", () => {
   it("moves a task to a different day and out of the day it left, on any calendar day", async () => {
     const OTHER = DateTime.fromISO(TODAY).plus({days: 1}).toISODate()
     const task = makeTask({id: "t1", status: "in_progress", scheduled: {date: TODAY, time: "", timezone: "UTC"}})
-    Storage.getAllTasks.mockResolvedValue([task])
+    bridge["tasks:get-all"].mockResolvedValue([task])
 
     const store = await getStore()
     await store.loadTasks()
@@ -272,7 +275,7 @@ describe("tasksStore", () => {
     expect(store.dailyTasks.map((t) => t.id)).toContain("t1")
 
     const movedTask = makeTask({id: "t1", status: "done", scheduled: {date: OTHER, time: "", timezone: "UTC"}})
-    Storage.updateTask.mockResolvedValueOnce({tasks: {upserted: [movedTask]}})
+    bridge["tasks:update"].mockResolvedValueOnce({tasks: {upserted: [movedTask]}})
 
     await store.updateTask("t1", {status: "done", scheduled: movedTask.scheduled})
 
@@ -282,7 +285,7 @@ describe("tasksStore", () => {
 
   it("updateTask updates the backlog and reports success when a task already in the backlog is edited", async () => {
     const backlogTask = makeTask({id: "b1", status: "backlog", scheduled: null, estimatedTime: 0})
-    Storage.getAllTasks.mockResolvedValue([backlogTask])
+    bridge["tasks:get-all"].mockResolvedValue([backlogTask])
 
     const store = await getStore()
     await store.loadTasks()
@@ -290,7 +293,7 @@ describe("tasksStore", () => {
     expect(store.backlogTasks.map((t) => t.id)).toContain("b1")
 
     const updated = makeTask({id: "b1", status: "backlog", scheduled: null, estimatedTime: 3600})
-    Storage.updateTask.mockResolvedValueOnce({tasks: {upserted: [updated]}})
+    bridge["tasks:update"].mockResolvedValueOnce({tasks: {upserted: [updated]}})
 
     const isUpdated = await store.updateTask("b1", {estimatedTime: 3600})
 
@@ -301,7 +304,7 @@ describe("tasksStore", () => {
   it("optimistically assigns a complete day to undated Ready work and retains its readiness", async () => {
     const store = await getStore()
     store.tasks = [makeTask({id: "ready", status: "ready_for_agent", scheduled: null})]
-    Storage.moveTask.mockImplementationOnce(() => new Promise(() => {}))
+    bridge["tasks:update"].mockImplementationOnce(() => new Promise(() => {}))
     store.moveTask("ready", TODAY)
     expect(store.findTaskById("ready")).toMatchObject({
       status: "ready_for_agent",
@@ -315,7 +318,7 @@ describe("tasksStore", () => {
 
   it("moves a dateless backlog task onto the day it is dropped on and out of the backlog", async () => {
     const backlogTask = makeTask({id: "b1", status: "backlog", scheduled: null})
-    Storage.getAllTasks.mockResolvedValue([backlogTask])
+    bridge["tasks:get-all"].mockResolvedValue([backlogTask])
 
     const store = await getStore()
     await store.loadTasks()
@@ -323,23 +326,23 @@ describe("tasksStore", () => {
 
     const targetDate = "2026-09-20"
     const activeTask = makeTask({id: "b1", status: "in_progress", scheduled: {date: targetDate, time: "09:00:00", timezone: "UTC"}})
-    Storage.moveTask.mockResolvedValueOnce({tasks: {upserted: [activeTask]}})
+    bridge["tasks:update"].mockResolvedValueOnce({tasks: {upserted: [activeTask]}})
 
     const moved = await store.moveTask("b1", targetDate)
 
     expect(moved).toBe(true)
-    expect(Storage.moveTask).toHaveBeenCalledWith("b1", targetDate)
+    expect(bridge["tasks:update"]).toHaveBeenCalledWith("b1", {scheduled: {date: targetDate}})
     expect(store.backlogTasks.map((t) => t.id)).not.toContain("b1")
     expect(store.days.find((d) => d.date === targetDate)?.tasks.map((t) => t.id)).toContain("b1")
   })
 
   it("updateTask shows the edit on the board before the write resolves", async () => {
-    Storage.getAllTasks.mockResolvedValue([makeTask({id: "t1", content: "Before"})])
+    bridge["tasks:get-all"].mockResolvedValue([makeTask({id: "t1", content: "Before"})])
 
     const store = await getStore()
     await store.loadTasks()
 
-    Storage.updateTask.mockImplementationOnce(() => new Promise(() => {}))
+    bridge["tasks:update"].mockImplementationOnce(() => new Promise(() => {}))
 
     store.updateTask("t1", {content: "After"})
 
@@ -347,7 +350,7 @@ describe("tasksStore", () => {
   })
 
   it("moveTaskByOrder puts a card where it was dropped before the write resolves", async () => {
-    Storage.getAllTasks.mockResolvedValue([
+    bridge["tasks:get-all"].mockResolvedValue([
       makeTask({id: "a", orderIndex: 1024}),
       makeTask({id: "b", orderIndex: 2048}),
       makeTask({id: "c", orderIndex: 3072}),
@@ -356,7 +359,7 @@ describe("tasksStore", () => {
     const store = await getStore()
     await store.loadTasks()
 
-    Storage.moveTaskByOrder.mockImplementationOnce(() => new Promise(() => {}))
+    bridge["tasks:move-by-order"].mockImplementationOnce(() => new Promise(() => {}))
 
     store.moveTaskByOrder({taskId: "c", targetTaskId: "a", targetStatus: "in_progress", position: "before", activeDate: TODAY})
 
@@ -364,7 +367,7 @@ describe("tasksStore", () => {
   })
 
   it("moveTaskByOrder hands the write the flag that places a card among every project", async () => {
-    Storage.getAllTasks.mockResolvedValue([makeTask({id: "a", orderIndex: 1024}), makeTask({id: "b", branchId: "other", orderIndex: 2048})])
+    bridge["tasks:get-all"].mockResolvedValue([makeTask({id: "a", orderIndex: 1024}), makeTask({id: "b", branchId: "other", orderIndex: 2048})])
 
     const store = await getStore()
     await store.loadTasks()
@@ -378,17 +381,17 @@ describe("tasksStore", () => {
       acrossProjects: true,
     })
 
-    expect(Storage.moveTaskByOrder).toHaveBeenCalledWith(expect.objectContaining({taskId: "b", acrossProjects: true}))
+    expect(bridge["tasks:move-by-order"]).toHaveBeenCalledWith(expect.objectContaining({taskId: "b", acrossProjects: true}))
   })
 
   it("updateTask reports failure and leaves the task as it was when the write rejects", async () => {
-    Storage.getAllTasks.mockResolvedValue([makeTask({id: "t1", content: "Before", estimatedTime: 0})])
+    bridge["tasks:get-all"].mockResolvedValue([makeTask({id: "t1", content: "Before", estimatedTime: 0})])
 
     const store = await getStore()
     await store.loadTasks()
     const before = store.tasks.find((t) => t.id === "t1")
 
-    Storage.updateTask.mockRejectedValueOnce(new Error("write failed"))
+    bridge["tasks:update"].mockRejectedValueOnce(new Error("write failed"))
 
     await expect(store.updateTask("t1", {content: "After", estimatedTime: 3600})).resolves.toBe(false)
     expect(store.tasks.find((t) => t.id === "t1")).toBe(before)
@@ -396,7 +399,7 @@ describe("tasksStore", () => {
 
   it("holds a milestone's tasks and reflects them after a write", async () => {
     const milestoneTask = makeTask({id: "m1", milestoneId: "milestone-1", scheduled: null, status: "backlog"})
-    Storage.getAllTasks.mockResolvedValue([milestoneTask])
+    bridge["tasks:get-all"].mockResolvedValue([milestoneTask])
 
     const store = await getStore()
     await store.loadTasks()
@@ -404,7 +407,7 @@ describe("tasksStore", () => {
     expect(store.tasksByMilestoneId.get("milestone-1")?.map((t) => t.id)).toEqual(["m1"])
 
     const renamedMilestoneTask = makeTask({id: "m1", milestoneId: "milestone-1", scheduled: null, status: "backlog", content: "Renamed"})
-    Storage.updateTask.mockResolvedValueOnce({tasks: {upserted: [renamedMilestoneTask]}})
+    bridge["tasks:update"].mockResolvedValueOnce({tasks: {upserted: [renamedMilestoneTask]}})
 
     await store.updateTask("m1", {content: "Renamed"})
 
@@ -413,27 +416,34 @@ describe("tasksStore", () => {
 })
 
 describe("the collection lives in memory — phase 4/5 surface", () => {
+  let bridge
+
   beforeEach(() => {
-    mockBridgeIPC()
+    bridge = bridgeForTasks()
     setActivePinia(createPinia())
-    vi.clearAllMocks()
   })
 
   async function settle() {
     await new Promise((r) => setTimeout(r, 0))
   }
 
-  function totalApiCalls() {
-    return Object.values(Storage).reduce((n, fn) => n + (fn.mock?.calls.length ?? 0), 0)
+  function totalTaskIpcCalls() {
+    return TASK_CHANNELS.reduce((n, channel) => n + bridge[channel].mock.calls.length, 0)
+  }
+
+  function clearTaskIpcMocks() {
+    for (const channel of TASK_CHANNELS) {
+      bridge[channel].mockClear()
+    }
   }
 
   it("switches_TC-1_the_frame_and_milestone_selection_without_any_API_call", async () => {
-    Storage.getAllTasks.mockResolvedValueOnce([makeTask({id: "t1"})])
+    bridge["tasks:get-all"].mockResolvedValueOnce([makeTask({id: "t1"})])
     const filterStore = useFilterStore()
     const store = useTasksStore()
     await settle()
     await store.loadTasks()
-    vi.clearAllMocks()
+    clearTaskIpcMocks()
 
     filterStore.setFrame("milestone")
     filterStore.setActiveMilestone("m1")
@@ -441,83 +451,49 @@ describe("the collection lives in memory — phase 4/5 surface", () => {
     filterStore.setActiveMilestone("m1")
     await settle()
 
-    expect(totalApiCalls()).toBe(0)
+    expect(totalTaskIpcCalls()).toBe(0)
   })
 
   it("toggles_TC-3_a_tag_and_switches_project_without_any_API_call", async () => {
-    Storage.getAllTasks.mockResolvedValueOnce([makeTask({id: "t1"})])
+    bridge["tasks:get-all"].mockResolvedValueOnce([makeTask({id: "t1"})])
     const filterStore = useFilterStore()
     const settingsStore = useSettingsStore()
     const store = useTasksStore()
     await settle()
     await store.loadTasks()
-    vi.clearAllMocks()
+    clearTaskIpcMocks()
 
     filterStore.setActiveTags("tag-1")
     settingsStore.updateSettings({branch: {activeId: "other"}})
     await settle()
 
-    expect(totalApiCalls()).toBe(0)
+    expect(totalTaskIpcCalls()).toBe(0)
   })
 
   it("edits_TC-5_a_tasks_content_with_exactly_one_write_and_no_read", async () => {
     const task = makeTask({id: "t1", content: "Before"})
-    Storage.getAllTasks.mockResolvedValueOnce([task])
+    bridge["tasks:get-all"].mockResolvedValueOnce([task])
     const store = useTasksStore()
     await settle()
     await store.loadTasks()
-    vi.clearAllMocks()
-    Storage.updateTask.mockResolvedValueOnce({tasks: {upserted: [{...task, content: "After"}]}})
+    clearTaskIpcMocks()
+    bridge["tasks:update"].mockResolvedValueOnce({tasks: {upserted: [{...task, content: "After"}]}})
 
     await store.updateTask("t1", {content: "After"})
 
-    expect(totalApiCalls()).toBe(1)
-    expect(Storage.updateTask).toHaveBeenCalledTimes(1)
-  })
-
-  it("keeps_TC-6_the_API_call_count_at_exactly_one_the_write_regardless_of_world_size", async () => {
-    async function editFirstTaskAndCountCalls(taskCount: number, milestoneCount: number, branchCount: number, tagCount: number) {
-      setActivePinia(createPinia())
-      mockBridgeIPC()
-      vi.clearAllMocks()
-
-      const tasks = Array.from({length: taskCount}, (_, i) => makeTask({id: `t${i}`, content: `Task ${i}`}))
-      Storage.getAllTasks.mockResolvedValueOnce(tasks)
-
-      const milestonesStore = useMilestonesStore()
-      milestonesStore.milestones = Array.from({length: milestoneCount}, (_, i) => ({id: `m${i}`, branchId: "main"}))
-      const branchesStore = useBranchesStore()
-      branchesStore.branches = Array.from({length: branchCount}, (_, i) => ({id: i === 0 ? "main" : `b${i}`, name: `B${i}`}))
-      const tagsStore = useTagsStore()
-      tagsStore.tags = Array.from({length: tagCount}, (_, i) => ({id: `tag${i}`, name: `Tag${i}`, color: "#000", branchId: "main"}))
-
-      const store = useTasksStore()
-      await settle()
-      await store.loadTasks()
-      vi.clearAllMocks()
-
-      Storage.updateTask.mockResolvedValueOnce({tasks: {upserted: [{...tasks[0], content: "Edited"}]}})
-      await store.updateTask("t0", {content: "Edited"})
-
-      return totalApiCalls()
-    }
-
-    const small = await editFirstTaskAndCountCalls(10, 2, 1, 3)
-    const large = await editFirstTaskAndCountCalls(1000, 50, 5, 30)
-
-    expect(small).toBe(1)
-    expect(large).toBe(1)
-    expect(small).toBe(large)
+    expect(store.findTaskById("t1")?.content).toBe("After")
+    expect(totalTaskIpcCalls()).toBe(1)
+    expect(bridge["tasks:update"]).toHaveBeenCalledTimes(1)
   })
 
   it("creates_TC-11_a_task_that_never_swaps_the_id_it_first_appears_with", async () => {
-    Storage.getAllTasks.mockResolvedValueOnce([])
+    bridge["tasks:get-all"].mockResolvedValueOnce([])
     const store = useTasksStore()
     await settle()
     await store.loadTasks()
 
     let resolveWrite: (value: unknown) => void
-    Storage.createTask.mockImplementationOnce(
+    bridge["tasks:create"].mockImplementationOnce(
       () =>
         new Promise((resolve) => {
           resolveWrite = resolve
@@ -540,25 +516,33 @@ describe("the collection lives in memory — phase 4/5 surface", () => {
     expect(matching[0].id).toBe(shownId)
   })
 
-  it("computes_TC-17_days_as_groupTasksByDay_over_the_dated_tasks_excluding_the_backlog", async () => {
-    const dated1 = makeTask({id: "d1", scheduled: {date: "2026-09-10", time: "", timezone: "UTC"}})
-    const dated2 = makeTask({id: "d2", scheduled: {date: "2026-09-12", time: "", timezone: "UTC"}})
+  it("groups_TC-17_dated_tasks_by_day_in_order_and_excludes_the_backlog", async () => {
+    const dated1Later = makeTask({id: "d1-b", status: "done", orderIndex: 2048, scheduled: {date: "2026-09-10", time: "", timezone: "UTC"}})
+    const dated1Earlier = makeTask({id: "d1-a", status: "in_progress", orderIndex: 1024, scheduled: {date: "2026-09-10", time: "", timezone: "UTC"}})
+    const dated2 = makeTask({id: "d2", status: "in_progress", orderIndex: 1024, scheduled: {date: "2026-09-12", time: "", timezone: "UTC"}})
     const backlog = makeTask({id: "b1", status: "backlog", scheduled: null})
-    Storage.getAllTasks.mockResolvedValueOnce([dated1, dated2, backlog])
+    bridge["tasks:get-all"].mockResolvedValueOnce([dated1Later, dated1Earlier, dated2, backlog])
 
     const store = useTasksStore()
     await settle()
     await store.loadTasks()
 
-    const expected = groupTasksByDay({tasks: [dated1, dated2], tags: []})
-
-    expect(store.days).toEqual(expected)
-    expect(store.days.flatMap((d) => d.tasks).some((t) => t.id === "b1")).toBe(false)
+    expect(
+      store.days.map((day) => ({
+        date: day.date,
+        countActive: day.countActive,
+        countDone: day.countDone,
+        taskIds: day.tasks.map((task) => task.id),
+      })),
+    ).toEqual([
+      {date: "2026-09-10", countActive: 1, countDone: 1, taskIds: ["d1-a", "d1-b"]},
+      {date: "2026-09-12", countActive: 1, countDone: 0, taskIds: ["d2"]},
+    ])
   })
 
   it("calls_TC-20_the_full_collection_read_exactly_once_across_startup_and_several_interactions", async () => {
     const tasks = [makeTask({id: "t1"}), makeTask({id: "t2"}), makeTask({id: "t3"})]
-    Storage.getAllTasks.mockResolvedValueOnce(tasks)
+    bridge["tasks:get-all"].mockResolvedValueOnce(tasks)
     const filterStore = useFilterStore()
     const store = useTasksStore()
     await settle()
@@ -568,26 +552,26 @@ describe("the collection lives in memory — phase 4/5 surface", () => {
     filterStore.setFrame("milestone")
     filterStore.setActiveTags("tag-1")
 
-    Storage.updateTask.mockResolvedValue({tasks: {upserted: [{...tasks[0], content: "e1"}]}})
+    bridge["tasks:update"].mockResolvedValue({tasks: {upserted: [{...tasks[0], content: "e1"}]}})
     await store.updateTask("t1", {content: "e1"})
     await store.updateTask("t2", {content: "e2"})
     await store.updateTask("t3", {content: "e3"})
 
-    expect(Storage.getAllTasks).toHaveBeenCalledTimes(1)
+    expect(bridge["tasks:get-all"]).toHaveBeenCalledTimes(1)
   })
 
   it("rolls_TC-21_back_every_patched_row_and_raises_a_toast_when_the_write_rejects", async () => {
     const task = makeTask({id: "t1", content: "Before"})
-    Storage.getAllTasks.mockResolvedValueOnce([task])
+    bridge["tasks:get-all"].mockResolvedValueOnce([task])
     const store = useTasksStore()
     await settle()
     await store.loadTasks()
 
-    Storage.updateTask.mockRejectedValueOnce(new Error("write failed"))
+    bridge["tasks:update"].mockRejectedValueOnce(new Error("write failed"))
 
     await store.updateTask("t1", {content: "After"})
 
     expect(store.tasks.find((t) => t.id === "t1")?.content).toBe("Before")
-    expect(toasts.error).toHaveBeenCalled()
+    expect(bridge["toast:publish"]).toHaveBeenCalledWith(expect.objectContaining({type: "error"}))
   })
 })

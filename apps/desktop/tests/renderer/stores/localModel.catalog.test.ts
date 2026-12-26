@@ -42,8 +42,21 @@ describe("localModel store — refreshCatalog", () => {
     expect(bridge["ai:local-list-models"]).not.toHaveBeenCalled()
   })
 
-  it("subscribes to the catalog-changed event", () => {
-    useLocalModelStore()
-    expect(bridge["ai:on-local-catalog-changed"]).toHaveBeenCalled()
+  it("reloads models, disk usage, and runtime state when the catalog-changed broadcast fires", async () => {
+    const store = useLocalModelStore()
+    const listener = bridge["ai:on-local-catalog-changed"].mock.calls[0][0]
+    const updatedModels = [{id: "gemma-3", name: "Gemma 3", installed: true}]
+    const updatedDiskUsage = {total: 2048, models: {"gemma-3": 2048}}
+    const updatedState = {status: "ready"}
+    bridge["ai:local-list-models"].mockResolvedValueOnce(updatedModels)
+    bridge["ai:local-get-disk-usage"].mockResolvedValueOnce(updatedDiskUsage)
+    bridge["ai:local-get-state"].mockResolvedValueOnce(updatedState)
+
+    listener()
+
+    await vi.waitFor(() => expect(store.models).toEqual(updatedModels))
+    expect(store.installedModels).toEqual(updatedModels)
+    expect(store.diskUsage).toEqual(updatedDiskUsage)
+    expect(store.runtimeState).toEqual(updatedState)
   })
 })
