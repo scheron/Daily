@@ -15,7 +15,7 @@ import {useSearchModal} from "@/ui/overlays/SearchModal"
 import {getProjectName} from "@/utils/projects/getProjectName"
 import {toShortcutKeys} from "@/utils/shortcuts/toShortcutKeys"
 import {cn} from "@/utils/ui/tailwindcss"
-import ConnectionIndicator from "./{fragments}/ConnectionIndicator.vue"
+import ConnectionIndicator from "./{fragments}/ConnectionIndicator"
 
 import type {BaseMenuItem} from "@/ui/base/BaseMenu.vue"
 import type {Branch} from "@daily/protocol"

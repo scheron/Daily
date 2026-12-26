@@ -9,9 +9,10 @@ import {mockBridgeIPC} from "../../helpers/bridgeIPC"
 
 describe("useTaskColumns — the all-projects mode", () => {
   let board = null
+  let bridge = null
 
   beforeEach(() => {
-    mockBridgeIPC()
+    bridge = mockBridgeIPC({"tasks:move-by-order": vi.fn().mockResolvedValue({})})
     setActivePinia(createPinia())
   })
 
@@ -19,6 +20,7 @@ describe("useTaskColumns — the all-projects mode", () => {
     board?.unmount()
     board = null
     document.body.innerHTML = ""
+    vi.useRealTimers()
     vi.restoreAllMocks()
   })
 
@@ -43,22 +45,28 @@ describe("useTaskColumns — the all-projects mode", () => {
   })
 
   it("drops a card of one project before a card of another, against the neighbour it is shown beside", async () => {
-    board = await mountBoardDrag([
-      makeTask("x1", {orderIndex: 1024}),
-      makeTask("y1", {branchId: "other", orderIndex: 2048}),
-      makeTask("y2", {branchId: "other", orderIndex: 3072}),
-      makeTask("x2", {orderIndex: 4096}),
-    ])
-    const {useSettingsStore} = await import("../../../src/renderer/src/stores/settings")
-    useSettingsStore().settings = {branch: {activeId: "main", isAllProjects: true}, layout: {sectionsCollapsed: {}}}
+    const {useTasksStore} = await import("../../../src/renderer/src/stores/tasks/tasks.store")
+    const realMoveTaskByOrder = useTasksStore().moveTaskByOrder
+    board = await mountBoardDrag(
+      [
+        makeTask("x1", {orderIndex: 1024}),
+        makeTask("y1", {branchId: "other", orderIndex: 2048}),
+        makeTask("y2", {branchId: "other", orderIndex: 3072}),
+        makeTask("x2", {orderIndex: 4096}),
+      ],
+      {allProjects: true},
+    )
+    board.tasks.moveTaskByOrder = realMoveTaskByOrder
     await nextTick()
     vi.useFakeTimers()
 
     board.startDrag(board.find("x2"), yForIndex(3))
     board.moveOver("in_progress", yForIndex(2))
     board.release(yForIndex(2))
+    await nextTick()
+    await Promise.resolve()
 
-    expect(board.tasks.moveTaskByOrder).toHaveBeenCalledWith({
+    expect(bridge["tasks:move-by-order"]).toHaveBeenCalledWith({
       taskId: "x2",
       boardMode: "normal",
       targetTaskId: "y2",
@@ -66,6 +74,6 @@ describe("useTaskColumns — the all-projects mode", () => {
       activeDate: TODAY,
       acrossProjects: true,
     })
-    vi.useRealTimers()
+    expect(board.columns.tasksByStatus.value.in_progress.map((task) => task.id)).toEqual(["x1", "y1", "x2", "y2"])
   })
 })

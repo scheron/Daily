@@ -6,37 +6,35 @@ import {afterEach, beforeEach, describe, expect, it, vi} from "vitest"
 
 import {flushPromises, mount} from "@vue/test-utils"
 import {mockBridgeIPC} from "../../../helpers/bridgeIPC"
-import {makeSubtask} from "../../../helpers/taskFixtures"
+import {makeSubtask, makeTask} from "../../../helpers/taskFixtures"
 
-function makeTask(id, overrides = {}) {
-  return {
-    id,
-    branchId: "main",
-    milestoneId: null,
-    status: "in_progress",
-    content: "task",
-    minimized: false,
-    orderIndex: 1024,
-    scheduled: "2026-01-01",
-    estimatedTime: 0,
-    spentTime: 0,
-    tags: [],
-    attachments: [],
-    createdAt: "2026-01-01T00:00:00.000Z",
-    updatedAt: "2026-01-01T00:00:00.000Z",
-    deletedAt: null,
-    ...overrides,
-  }
-}
+const MarkdownEditorStub = defineComponent({
+  props: {content: String, attachments: Boolean},
+  emits: ["update:content"],
+  setup(props, {emit, expose}) {
+    const textarea = ref(null)
+    expose({focus: () => textarea.value?.focus()})
+    return () =>
+      h("textarea", {
+        ref: textarea,
+        value: props.content,
+        "aria-label": props.attachments ? "Markdown editor with attachments" : "Markdown editor",
+        onInput: (event) => emit("update:content", event.target.value),
+        onKeydown: (event) => {
+          if (event.key === "Escape") event.preventDefault()
+        },
+      })
+  },
+})
 
-describe("RightPanel layout", () => {
+describe("RightPanel subtask navigation", () => {
   let wrapper = null
 
   beforeEach(() => {
     mockBridgeIPC({
-      "tasks:get-one": vi.fn(async (id) => makeTask(id)),
+      "tasks:get-one": vi.fn(async (id) => makeTask({id})),
       "comments:get-by-task": vi.fn().mockResolvedValue([]),
-      "subtasks:get-by-task": vi.fn().mockResolvedValue([]),
+      "subtasks:get-by-task": vi.fn().mockResolvedValue([makeSubtask({id: "s1", taskId: "task-1", content: "First subtask"})]),
     })
     setActivePinia(createPinia())
   })
@@ -46,62 +44,36 @@ describe("RightPanel layout", () => {
     wrapper = null
   })
 
-  async function setup(open) {
-    const {useTaskEditorStore} = await import("../../../../src/renderer/src/stores/task-editor")
-    const taskEditorStore = useTaskEditorStore()
-
-    await open(taskEditorStore)
-
-    const {default: RightPanel} = await import("../../../../src/renderer/src/ui/modules/RightPanel")
+  it("opens a subtask view from the list and returns to the task on Back", async () => {
+    const {useTaskEditorStore} = await import("@/stores/task-editor")
+    await useTaskEditorStore().open("task-1")
+    const {default: RightPanel} = await import("@/ui/modules/RightPanel")
 
     wrapper = mount(RightPanel, {
+      attachTo: document.body,
       props: {width: 420},
       global: {
         directives: {tooltip: {}},
-        stubs: {Toolbar: true, Details: true, Editor: true, Footer: true, Comments: true, History: true, Subtasks: true, SubtaskView: true},
+        stubs: {Toolbar: true, Details: true, Editor: true, Footer: true, Comments: true, MarkdownEditor: MarkdownEditorStub},
       },
     })
+    await flushPromises()
 
-    await wrapper.vm.$nextTick()
-    return {taskEditorStore}
-  }
+    expect(wrapper.get('button[aria-label="Add subtask"]').isVisible()).toBe(true)
 
-  it("lays_a_saved_task_out_as_one_scroll_with_no_tabs_and_the_composer_in_the_footer", async () => {
-    await setup((store) => store.open("task-1"))
+    await wrapper.get('button[aria-label="Open subtask"]').trigger("click")
+    await flushPromises()
 
-    const scroller = wrapper.find(".overflow-y-auto")
-    expect(wrapper.findAll("button")).toHaveLength(0)
-    for (const section of ["details", "editor", "subtasks", "comments"]) expect(scroller.find(`${section}-stub`).exists()).toBe(true)
-    expect(scroller.find("footer-stub").exists()).toBe(false)
-    expect(wrapper.find("footer-stub").exists()).toBe(true)
-    expect(wrapper.find("history-stub").exists()).toBe(false)
-  })
+    expect(wrapper.get('button[aria-label="Back"]').exists()).toBe(true)
+    expect(wrapper.get('textarea[aria-label="Markdown editor with attachments"]').element.value).toBe("First subtask")
+    expect(wrapper.get('button[aria-label="Add subtask"]').isVisible()).toBe(false)
 
-  it("shows_subtasks_activity_and_the_composer_on_a_task_that_was_never_saved", async () => {
-    await setup((store) => store.openNew({branchId: "main", milestoneId: null}))
+    await wrapper.get('button[aria-label="Back"]').trigger("click")
+    await flushPromises()
 
-    expect(wrapper.find("details-stub").exists()).toBe(true)
-    expect(wrapper.find("editor-stub").exists()).toBe(true)
-    expect(wrapper.find("subtasks-stub").exists()).toBe(true)
-    expect(wrapper.find("comments-stub").exists()).toBe(true)
-    expect(wrapper.find("footer-stub").exists()).toBe(true)
-  })
-
-  it("swaps_the_task_for_the_subtask_view_and_keeps_the_scroller_mounted", async () => {
-    await setup((store) => store.open("task-1"))
-    const {openedSubtaskId} = await import("../../../../src/renderer/src/ui/modules/RightPanel/composables/useSubtaskEditorOpen")
-
-    openedSubtaskId.value = "s1"
-    await wrapper.vm.$nextTick()
-
-    expect(wrapper.find("subtask-view-stub").exists()).toBe(true)
-    expect(wrapper.find(".overflow-y-auto").element.style.display).toBe("none")
-
-    openedSubtaskId.value = null
-    await wrapper.vm.$nextTick()
-
-    expect(wrapper.find("subtask-view-stub").exists()).toBe(false)
-    expect(wrapper.find(".overflow-y-auto").element.style.display).not.toBe("none")
+    expect(wrapper.find('button[aria-label="Back"]').exists()).toBe(false)
+    expect(wrapper.get('button[aria-label="Add subtask"]').isVisible()).toBe(true)
+    expect(wrapper.text()).toContain("First subtask")
   })
 })
 
@@ -115,7 +87,7 @@ describe("New subtask draft", () => {
   beforeEach(async () => {
     setActivePinia(createPinia())
     bridge = mockBridgeIPC({
-      "tasks:get-one": vi.fn(async (id) => makeTask(id)),
+      "tasks:get-one": vi.fn(async (id) => makeTask({id})),
       "comments:get-by-task": vi.fn().mockResolvedValue([]),
       "subtasks:get-by-task": vi.fn().mockResolvedValue([]),
       "subtasks:create": vi.fn(async (taskId, content) => ({
@@ -141,44 +113,22 @@ describe("New subtask draft", () => {
     } else await editor.open("task-1")
 
     const {default: RightPanel} = await import("@/ui/modules/RightPanel")
-    const MarkdownEditor = defineComponent({
-      props: {content: String, attachments: Boolean},
-      emits: ["update:content"],
-      setup(props, {emit, expose}) {
-        const textarea = ref(null)
-        expose({focus: () => textarea.value?.focus()})
-        return () =>
-          h("textarea", {
-            ref: textarea,
-            value: props.content,
-            "aria-label": props.attachments ? "Markdown editor with attachments" : "Markdown editor",
-            onInput: (event) => emit("update:content", event.target.value),
-            onKeydown: (event) => {
-              if (event.key === "Escape") event.preventDefault()
-            },
-          })
-      },
-    })
     wrapper = mount(RightPanel, {
       attachTo: document.body,
       props: {width: 420},
       global: {
         directives: {tooltip: {}},
-        stubs: {Toolbar: true, Details: true, Editor: true, Footer: true, Comments: true, MarkdownEditor},
+        stubs: {Toolbar: true, Details: true, Editor: true, Footer: true, Comments: true, MarkdownEditor: MarkdownEditorStub},
       },
     })
     await flushPromises()
-    await iconButton("plus").trigger("click")
+    await wrapper.get('button[aria-label="Add subtask"]').trigger("click")
     await flushPromises()
   }
 
-  function iconButton(icon) {
-    return wrapper.findAll("button").find((button) => button.find(`use[href="#${icon}"]`).exists())
-  }
-
   async function openDraft(keyboard = false) {
-    const opener = iconButton("chevron-right")
-    expect(opener, "The new row offers Open subtask").toBeDefined()
+    const opener = wrapper.find('button[aria-label="Open subtask"]')
+    expect(opener.exists(), "The new row offers Open subtask").toBe(true)
     if (keyboard) opener.element.focus()
     else await opener.trigger("mousedown")
     await opener.trigger("click")
@@ -192,26 +142,26 @@ describe("New subtask draft", () => {
     expect(document.activeElement).toBe(richEditor.element)
     expect(richEditor.element.value).toBe("")
 
-    await iconButton("chevron-left").trigger("click")
+    await wrapper.get('button[aria-label="Back"]').trigger("click")
     await flushPromises()
-    expect(document.activeElement).toBe(wrapper.get("input").element)
+    expect(document.activeElement).toBe(wrapper.get('input[aria-label="New subtask"]').element)
 
-    iconButton("eye-off").element.focus()
+    wrapper.get('button[aria-label="Hide completed"]').element.focus()
     await flushPromises()
-    expect(wrapper.find("input").exists()).toBe(false)
+    expect(wrapper.find('input[aria-label="New subtask"]').exists()).toBe(false)
     expect(bridge["subtasks:create"]).not.toHaveBeenCalled()
   })
 
   it("keeps the body and attachment through pointer opening, Escape and an inline rename [task-editor#subtask-draft]", async () => {
     await setup()
-    await wrapper.get("input").setValue("First line")
+    await wrapper.get('input[aria-label="New subtask"]').setValue("First line")
     const richEditor = await openDraft()
     expect(richEditor.element.value).toBe("First line")
     await richEditor.setValue(markdown)
     await richEditor.trigger("keydown", {key: "Escape", code: "Escape"})
     await flushPromises()
 
-    const row = wrapper.get("input")
+    const row = wrapper.get('input[aria-label="New subtask"]')
     expect(document.activeElement).toBe(row.element)
     expect(row.element.value).toBe("First line")
     await row.setValue("Revised")
@@ -220,24 +170,24 @@ describe("New subtask draft", () => {
     expect(reopenedEditor.element.value).toBe(revised)
     expect(bridge["subtasks:create"]).not.toHaveBeenCalled()
 
-    await iconButton("chevron-left").trigger("click")
+    await wrapper.get('button[aria-label="Back"]').trigger("click")
     await flushPromises()
-    iconButton("eye-off").element.focus()
+    wrapper.get('button[aria-label="Hide completed"]').element.focus()
     await flushPromises()
     expect(bridge["subtasks:create"].mock.calls).toEqual([["task-1", revised]])
-    expect(wrapper.find("input").exists()).toBe(false)
+    expect(wrapper.find('input[aria-label="New subtask"]').exists()).toBe(false)
     expect(wrapper.text()).toContain("Revised")
   })
 
   it("keeps a checked item and its image when renaming after an editor visit [task-editor#subtask-draft]", async () => {
     await setup()
-    await wrapper.get("input").setValue("- [x] Original ![Photo](photo.png)")
+    await wrapper.get('input[aria-label="New subtask"]').setValue("- [x] Original ![Photo](photo.png)")
     const richEditor = await openDraft()
     expect(richEditor.element.value).toBe("- [x] Original ![Photo](photo.png)")
 
-    await iconButton("chevron-left").trigger("click")
+    await wrapper.get('button[aria-label="Back"]').trigger("click")
     await flushPromises()
-    const row = wrapper.get("input")
+    const row = wrapper.get('input[aria-label="New subtask"]')
     const title = row.element.value
     await row.setValue("Revised")
 
@@ -248,24 +198,24 @@ describe("New subtask draft", () => {
   it("discards a draft with only empty bullets when focus leaves [task-editor#subtask-draft]", async () => {
     await setup(true)
     await (await openDraft()).setValue("- Original\n- ")
-    await iconButton("chevron-left").trigger("click")
+    await wrapper.get('button[aria-label="Back"]').trigger("click")
     await flushPromises()
-    await wrapper.get("input").setValue("")
+    await wrapper.get('input[aria-label="New subtask"]').setValue("")
 
-    iconButton("eye-off").element.focus()
+    wrapper.get('button[aria-label="Hide completed"]').element.focus()
     await flushPromises()
 
     expect(editor.pendingSubtasks).toEqual([])
-    expect(wrapper.find("input").exists()).toBe(false)
+    expect(wrapper.find('input[aria-label="New subtask"]').exists()).toBe(false)
   })
 
   it("queues the full draft once and writes it against the newly saved parent [task-editor#subtask-draft]", async () => {
     await setup(true)
     const richEditor = await openDraft()
     await richEditor.setValue(markdown)
-    await iconButton("chevron-left").trigger("click")
+    await wrapper.get('button[aria-label="Back"]').trigger("click")
     await flushPromises()
-    iconButton("eye-off").element.focus()
+    wrapper.get('button[aria-label="Hide completed"]').element.focus()
     await flushPromises()
     expect(editor.pendingSubtasks.map((item) => item.content)).toEqual([markdown])
     expect(bridge["subtasks:create"]).not.toHaveBeenCalled()
@@ -291,13 +241,13 @@ describe("New subtask draft", () => {
     })
     expect(await editor.commit()).toBe(false)
     await flushPromises()
-    await iconButton("chevron-right").trigger("click")
+    await wrapper.get('button[aria-label="Open subtask"]').trigger("click")
     await wrapper.get("textarea").setValue("Revised")
 
     window.dispatchEvent(new KeyboardEvent("keydown", {key: "s", code: "KeyS", metaKey: true}))
     await flushPromises()
 
-    expect(wrapper.find('[aria-label="Back"]').exists()).toBe(false)
+    expect(wrapper.find('button[aria-label="Back"]').exists()).toBe(false)
     expect(editor.pendingSubtasks).toEqual([])
     expect(wrapper.text()).toContain("Revised")
   })
@@ -325,7 +275,9 @@ describe("New subtask draft", () => {
     expect(await editor.removePendingSubtask(pendingId)).toBe(false)
     await flushPromises()
 
-    await wrapper.get("button.truncate").trigger("click")
+    const titleButton = wrapper.findAll("button").find((button) => button.text().trim() === "Original")
+    expect(titleButton).toBeDefined()
+    await titleButton.trigger("click")
     await flushPromises()
     const input = wrapper.get("input")
     await input.setValue("Revised")
@@ -340,19 +292,19 @@ describe("New subtask draft", () => {
 
   it("discards on row Escape and resets when the active task changes [task-editor#subtask-draft]", async () => {
     await setup()
-    await wrapper.get("input").setValue("Cancel this")
-    await wrapper.get("input").trigger("keydown", {key: "Escape", code: "Escape"})
+    await wrapper.get('input[aria-label="New subtask"]').setValue("Cancel this")
+    await wrapper.get('input[aria-label="New subtask"]').trigger("keydown", {key: "Escape", code: "Escape"})
     await flushPromises()
-    expect(wrapper.find("input").exists()).toBe(false)
+    expect(wrapper.find('input[aria-label="New subtask"]').exists()).toBe(false)
 
-    await iconButton("plus").trigger("click")
+    await wrapper.get('button[aria-label="Add subtask"]').trigger("click")
     await flushPromises()
     const richEditor = await openDraft()
     await richEditor.setValue(markdown)
     await editor.open("task-2")
     await flushPromises()
     expect(wrapper.find("textarea").exists()).toBe(false)
-    expect(wrapper.find("input").exists()).toBe(false)
+    expect(wrapper.find('input[aria-label="New subtask"]').exists()).toBe(false)
     expect(bridge["subtasks:create"]).not.toHaveBeenCalled()
   })
 })

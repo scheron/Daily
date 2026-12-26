@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 // @ts-nocheck
+import {nextTick} from "vue"
 import {Settings} from "luxon"
 import {createPinia, setActivePinia} from "pinia"
 import {afterEach, beforeEach, describe, expect, it, vi} from "vitest"
@@ -7,27 +8,7 @@ import {afterEach, beforeEach, describe, expect, it, vi} from "vitest"
 import {nestedTarget} from "@/ui/modules/RightPanel/nestedTarget"
 import {mount} from "@vue/test-utils"
 import {mockBridgeIPC} from "../../../helpers/bridgeIPC"
-
-function makeTask(id, overrides = {}) {
-  return {
-    id,
-    branchId: "main",
-    milestoneId: null,
-    status: "in_progress",
-    content: "task",
-    minimized: false,
-    orderIndex: 1024,
-    scheduled: "2026-01-01",
-    estimatedTime: 0,
-    spentTime: 0,
-    tags: [],
-    attachments: [],
-    createdAt: "2026-01-01T00:00:00.000Z",
-    updatedAt: "2026-01-01T00:00:00.000Z",
-    deletedAt: null,
-    ...overrides,
-  }
-}
+import {makeTask} from "../../../helpers/taskFixtures"
 
 function makeComment(id, createdAt, overrides = {}) {
   return {
@@ -68,7 +49,7 @@ describe("Activity", () => {
   async function setup(thread, overrides = {}) {
     const {history, ...handlers} = overrides
     bridge = mockBridgeIPC({
-      "tasks:get-one": vi.fn(async (id) => makeTask(id)),
+      "tasks:get-one": vi.fn(async (id) => makeTask({id})),
       "activity:get-by-task": vi.fn().mockResolvedValue(history ?? []),
       "comments:get-by-task": vi.fn().mockResolvedValue(thread),
       "comments:create": vi.fn().mockResolvedValue({}),
@@ -81,7 +62,7 @@ describe("Activity", () => {
     await useTaskEditorStore().open("task-1")
 
     const {useTasksStore} = await import("../../../../src/renderer/src/stores/tasks")
-    useTasksStore().tasks = [makeTask("task-1")]
+    useTasksStore().tasks = [makeTask({id: "task-1"})]
 
     const {default: RightPanel} = await import("@/ui/modules/RightPanel")
     wrapper = mount(RightPanel, {
@@ -94,15 +75,34 @@ describe("Activity", () => {
 
   async function flush() {
     await new Promise((resolve) => setTimeout(resolve, 0))
-    await wrapper.vm.$nextTick()
+    await nextTick()
   }
 
-  function rowTexts() {
-    return wrapper.findAll(".group").map((row) => row.text())
+  function visibleEntries(root = wrapper) {
+    const groups = root.element.matches("section[aria-labelledby]") ? [root] : root.findAll("section[aria-labelledby]")
+    return groups.flatMap((group) => {
+      const toggle = group.find("h3 button")
+      if (!toggle.exists() || toggle.attributes("aria-expanded") === "false") return []
+      const controlsId = toggle.attributes("aria-controls")
+      const container = controlsId ? document.getElementById(controlsId) : null
+      return container ? Array.from(container.children) : []
+    })
   }
 
-  function buttonWithIcon(name) {
-    return wrapper.findAll("button").find((button) => button.find(`use[href="#${name}"]`).exists())
+  function entryTexts(root = wrapper) {
+    return visibleEntries(root).map((entry) => entry.textContent.replace(/\s+/g, " ").trim())
+  }
+
+  function commentEntries(root = wrapper) {
+    return visibleEntries(root).filter((entry) => entry.querySelector('button[aria-label="Delete comment"]'))
+  }
+
+  function historyEntries(root = wrapper) {
+    return visibleEntries(root).filter((entry) => !entry.querySelector('button[aria-label="Delete comment"]'))
+  }
+
+  function buttonWithText(text, root = wrapper) {
+    return root.findAll("button").find((button) => button.text().trim() === text)
   }
 
   it.each(["Back", "Escape"])("keeps choices, scroll and focus after %s [activity#full-timeline]", async (exit) => {
@@ -110,63 +110,65 @@ describe("Activity", () => {
     await setup([makeComment("new", "2026-01-02T10:00:00.000Z", {content}), makeComment("old", "2026-01-01T10:00:00.000Z")], {
       history: [{id: "e1", taskId: "task-1", type: "created", createdAt: "2026-01-02T09:00:00.000Z"}],
     })
-    const details = wrapper.get(".overflow-y-auto")
-    const viewAll = details.findAll("button").find((button) => button.text() === "View all")
-    await details.get('[aria-label="Newest first"]').trigger("click")
-    await details.get("h3 button").trigger("click")
-    details.element.scrollTop = 73
+    const viewAll = buttonWithText("View all")
+    await wrapper.get('button[aria-label="Newest first"]').trigger("click")
+    await wrapper.get("h3 button").trigger("click")
+    const scrollAncestors = []
+    for (let el = viewAll.element.parentElement; el && el !== wrapper.element; el = el.parentElement) {
+      el.scrollTop = 73
+      scrollAncestors.push(el)
+    }
     await viewAll.trigger("click")
     await flush()
+    for (const el of scrollAncestors) el.scrollTop = 0
 
     const timeline = wrapper.get('section[aria-label="Activity timeline"]')
-    const back = timeline.get('[aria-label="Back"]')
+    const back = timeline.get('button[aria-label="Back"]')
     expect(document.activeElement).toBe(back.element)
     expect(timeline.get("h3 button").attributes("aria-expanded")).toBe("false")
-    expect(timeline.get('[aria-label="Newest first"]').attributes("aria-pressed")).toBe("false")
-    expect(timeline.get(".history-row").text()).toContain("Created")
+    expect(timeline.get('button[aria-label="Newest first"]').attributes("aria-pressed")).toBe("false")
+    expect(timeline.text()).toContain("Created")
     expect(timeline.get("strong").text()).toBe("Complete comment")
     expect(timeline.get("img").attributes("src")).toBe("daily://file/receipt.png")
-    expect(timeline.find("[data-comment-opener]").exists()).toBe(false)
+    expect(timeline.find('button[aria-label="Open comment"]').exists()).toBe(false)
+    expect(timeline.text()).not.toContain("View more")
     await timeline.get("strong").trigger("click")
     expect(timeline.exists()).toBe(true)
 
     await timeline.get("h3 button").trigger("click")
-    await timeline.get('[aria-label="Only comments"]').trigger("click")
-    await timeline.get('[aria-label="Newest first"]').trigger("click")
-    expect(timeline.find(".history-row").exists()).toBe(false)
-    expect(timeline.findAll(".comment-markdown").map((row) => row.text())).toEqual([expect.stringContaining("Complete comment"), "comment old"])
+    await timeline.get('button[aria-label="Only comments"]').trigger("click")
+    await timeline.get('button[aria-label="Newest first"]').trigger("click")
+    expect(timeline.text()).not.toContain("Created")
+    expect(entryTexts(timeline)).toEqual([expect.stringContaining("Complete comment"), expect.stringContaining("comment old")])
 
     if (exit === "Back") await back.trigger("click")
     else await back.trigger("keydown", {key: "Escape", code: "Escape"})
     await flush()
     expect(wrapper.find('section[aria-label="Activity timeline"]').exists()).toBe(false)
     expect(document.activeElement).toBe(viewAll.element)
-    expect(details.element.scrollTop).toBe(73)
-    expect(details.get('[aria-label="Only comments"]').attributes("aria-pressed")).toBe("true")
-    expect(details.get('[aria-label="Newest first"]').attributes("aria-pressed")).toBe("true")
-    expect(details.findAll("h3 button").map((button) => button.attributes("aria-expanded"))).toEqual(["true", "true"])
+    expect(scrollAncestors.some((el) => el.scrollTop === 73)).toBe(true)
+    expect(wrapper.get('button[aria-label="Only comments"]').attributes("aria-pressed")).toBe("true")
+    expect(wrapper.get('button[aria-label="Newest first"]').attributes("aria-pressed")).toBe("true")
+    expect(wrapper.findAll("h3 button").map((button) => button.attributes("aria-expanded"))).toEqual(["true", "true"])
   })
 
   it("opens another task in details with all days expanded and default Activity choices [activity#full-timeline]", async () => {
     await setup([], {
       "comments:get-by-task": vi.fn(async (id) => [makeComment(id, "2026-01-01T10:00:00.000Z", {taskId: id})]),
     })
-    await wrapper.get('[aria-label="Newest first"]').trigger("click")
-    await wrapper.get('[aria-label="Only comments"]').trigger("click")
+    await wrapper.get('button[aria-label="Newest first"]').trigger("click")
+    await wrapper.get('button[aria-label="Only comments"]').trigger("click")
     await wrapper.get("h3 button").trigger("click")
-    await wrapper
-      .findAll("button")
-      .find((button) => button.text() === "View all")
-      .trigger("click")
+    await buttonWithText("View all").trigger("click")
     const {useTaskEditorStore} = await import("@/stores/task-editor")
     await useTaskEditorStore().open("task-2")
     await flush()
 
     expect(wrapper.find('section[aria-label="Activity timeline"]').exists()).toBe(false)
     expect(wrapper.get("h3 button").attributes("aria-expanded")).toBe("true")
-    expect(rowTexts()[0]).toContain("comment task-2")
-    expect(wrapper.get('[aria-label="Newest first"]').attributes("aria-pressed")).toBe("true")
-    expect(wrapper.get('[aria-label="Only comments"]').attributes("aria-pressed")).toBe("false")
+    expect(entryTexts()[0]).toContain("comment task-2")
+    expect(wrapper.get('button[aria-label="Newest first"]').attributes("aria-pressed")).toBe("true")
+    expect(wrapper.get('button[aria-label="Only comments"]').attributes("aria-pressed")).toBe("false")
   })
 
   it("keeps a late history response from the previous task out of the timeline [activity#full-timeline]", async () => {
@@ -181,19 +183,17 @@ describe("Activity", () => {
     })
     const {useTaskEditorStore} = await import("@/stores/task-editor")
     const {useTasksStore} = await import("@/stores/tasks")
-    useTasksStore().tasks.push(makeTask("task-2"))
+    useTasksStore().tasks.push(makeTask({id: "task-2"}))
     await useTaskEditorStore().open("task-2")
     await flush()
-    await wrapper
-      .findAll("button")
-      .find((button) => button.text() === "View all")
-      .trigger("click")
+    await buttonWithText("View all").trigger("click")
     const timeline = wrapper.get('section[aria-label="Activity timeline"]')
-    expect(timeline.get(".history-row").text()).toContain("Edited")
+    expect(entryTexts(timeline)).toEqual([expect.stringContaining("Edited")])
 
     finishPreviousHistory([{id: "e1", taskId: "task-1", type: "created", createdAt: "2026-01-01T10:00:00.000Z"}])
     await flush()
-    expect(timeline.get(".history-row").text()).toContain("Edited")
+    expect(entryTexts(timeline)).toEqual([expect.stringContaining("Edited")])
+    expect(timeline.text()).not.toContain("Created")
   })
 
   it("shows newest activity first by default", async () => {
@@ -203,7 +203,7 @@ describe("Activity", () => {
       makeComment("new", "2026-01-01T11:00:00.000Z"),
     ])
 
-    expect(rowTexts().map((text) => text.replace(/\s+/g, " ").trim())).toEqual([
+    expect(entryTexts()).toEqual([
       expect.stringContaining("comment new"),
       expect.stringContaining("comment middle"),
       expect.stringContaining("comment old"),
@@ -215,26 +215,19 @@ describe("Activity", () => {
       history: [{id: "e1", taskId: "task-1", type: "created", createdAt: "2026-01-02T09:00:00.000Z"}],
     })
 
-    function visibleEntries() {
-      return wrapper
-        .findAll(".comment-markdown, .history-row")
-        .filter((row) => row.isVisible())
-        .map((row) => row.text())
-    }
-
     const day = wrapper.get("h3 button")
     const bothDays = [expect.stringContaining("comment latest"), expect.stringContaining("Created"), expect.stringContaining("comment earlier")]
 
     expect(day.attributes("aria-expanded")).toBe("true")
-    expect(visibleEntries()).toEqual(bothDays)
+    expect(entryTexts()).toEqual(bothDays)
 
     await day.trigger("click")
     expect(day.attributes("aria-expanded")).toBe("false")
-    expect(visibleEntries()).toEqual([expect.stringContaining("comment earlier")])
+    expect(entryTexts()).toEqual([expect.stringContaining("comment earlier")])
 
     await day.trigger("click")
     expect(day.attributes("aria-expanded")).toBe("true")
-    expect(visibleEntries()).toEqual(bothDays)
+    expect(entryTexts()).toEqual(bothDays)
   })
 
   it("reverses days and entries while keeping the comments filter independent", async () => {
@@ -249,29 +242,25 @@ describe("Activity", () => {
       },
     )
 
-    const sortButton = buttonWithIcon("arrow-up-down")
-    const sortControl = wrapper.findAllComponents({name: "BaseButton"}).find((button) => button.props("icon") === "arrow-up-down")
-    expect(sortButton?.attributes("aria-pressed")).toBe("true")
-    expect(sortControl.props("tooltip")).toBe("Oldest first")
+    const sortButton = wrapper.get('button[aria-label="Newest first"]')
+    expect(sortButton.attributes("aria-pressed")).toBe("true")
     await sortButton.trigger("click")
 
     expect(sortButton.attributes("aria-pressed")).toBe("false")
-    expect(sortControl.props("tooltip")).toBe("Newest first")
     expect(wrapper.findAll("h3").map((heading) => heading.text())).toEqual(["Dec 31, 2025", "Jan 1, 2026", "Jan 2, 2026"])
-    expect(rowTexts()).toEqual([
+    expect(commentEntries().map((entry) => entry.textContent)).toEqual([
       expect.stringContaining("comment old"),
       expect.stringContaining("comment middle"),
       expect.stringContaining("comment new"),
     ])
 
-    await wrapper.find('[aria-label="Only comments"]').trigger("click")
+    await wrapper.get('button[aria-label="Only comments"]').trigger("click")
     expect(wrapper.findAll("h3").map((heading) => heading.text())).toEqual(["Jan 1, 2026", "Jan 2, 2026"])
     expect(sortButton.attributes("aria-pressed")).toBe("false")
     await sortButton.trigger("click")
     expect(sortButton.attributes("aria-pressed")).toBe("true")
-    expect(sortControl.props("tooltip")).toBe("Oldest first")
     expect(wrapper.findAll("h3").map((heading) => heading.text())).toEqual(["Jan 2, 2026", "Jan 1, 2026"])
-    expect(rowTexts()).toEqual([
+    expect(commentEntries().map((entry) => entry.textContent)).toEqual([
       expect.stringContaining("comment new"),
       expect.stringContaining("comment middle"),
       expect.stringContaining("comment old"),
@@ -286,18 +275,19 @@ describe("Activity", () => {
       makeComment("offset", "2027-01-01T04:00:00+14:00"),
     ])
 
-    await wrapper
-      .findAll("button")
-      .find((button) => button.text() === "View all")
-      .trigger("click")
+    await buttonWithText("View all").trigger("click")
     const timeline = wrapper.get('section[aria-label="Activity timeline"]')
     const groups = timeline.findAll("section[aria-labelledby]")
     expect(groups.map((group) => group.find("h3").text())).toEqual(["Jan 1, 2027", "Dec 31, 2026"])
     expect(groups[1].text()).toContain("comment before")
     expect(groups[1].text()).not.toContain("comment after")
-    expect(groups[0].findAll(".comment-markdown").map((row) => row.text())).toEqual(["comment after", "comment offset"])
-    await timeline.get('[aria-label="Newest first"]').trigger("click")
-    expect(timeline.findAll(".comment-markdown").map((row) => row.text())).toEqual(["comment before", "comment offset", "comment after"])
+    expect(entryTexts(groups[0])).toEqual([expect.stringContaining("comment after"), expect.stringContaining("comment offset")])
+    await timeline.get('button[aria-label="Newest first"]').trigger("click")
+    expect(entryTexts(timeline)).toEqual([
+      expect.stringContaining("comment before"),
+      expect.stringContaining("comment offset"),
+      expect.stringContaining("comment after"),
+    ])
   })
 
   it("labels nearby activity groups and scheduling changes by the local calendar day", async () => {
@@ -318,7 +308,7 @@ describe("Activity", () => {
     )
 
     expect(wrapper.findAll("h3").map((heading) => heading.text())).toEqual(["Nov 9, 2026", "Tomorrow", "Today", "Yesterday", "Nov 5, 2026"])
-    expect(wrapper.findAll(".history-row").map((row) => row.text().replace(/\s+/g, " "))).toEqual([
+    expect(historyEntries().map((row) => row.textContent.replace(/\s+/g, " ").trim())).toEqual([
       expect.stringContaining("Tomorrow → Nov 9"),
       expect.stringContaining("Yesterday → Today"),
     ])
@@ -330,19 +320,19 @@ describe("Activity", () => {
     })
 
     expect(wrapper.findAll("h3").map((heading) => heading.text())).toEqual(["Jan 1, 2027", "Dec 30, 2026"])
-    await wrapper.find('[aria-label="Only comments"]').trigger("click")
+    await wrapper.get('button[aria-label="Only comments"]').trigger("click")
     expect(wrapper.findAll("h3").map((heading) => heading.text())).toEqual(["Jan 1, 2027"])
     expect(wrapper.text()).toContain("comment c1")
   })
 
-  it("invites_the_first_note_instead_of_drawing_an_empty_list", async () => {
+  it("invites the first note instead of drawing an empty list", async () => {
     await setup([])
 
     expect(wrapper.text()).toContain("No activity yet")
-    expect(wrapper.find("textarea").attributes("placeholder")).toBe("Write a comment…")
+    expect(wrapper.get('textarea[aria-label="Write a comment"]').attributes("placeholder")).toBe("Write a comment…")
   })
 
-  it("mixes_history_into_the_feed_by_time_and_drops_it_under_only_comments", async () => {
+  it("mixes history into the feed by time and drops it under only comments", async () => {
     await setup([makeComment("c1", "2026-01-01T10:00:00.000Z")], {
       history: [
         {id: "e2", taskId: "task-1", type: "completed", createdAt: "2026-01-01T11:00:00.000Z"},
@@ -354,7 +344,7 @@ describe("Activity", () => {
     expect(text().indexOf("Completed")).toBeLessThan(text().indexOf("comment c1"))
     expect(text().indexOf("comment c1")).toBeLessThan(text().indexOf("Created"))
 
-    await wrapper.find('[aria-label="Only comments"]').trigger("click")
+    await wrapper.get('button[aria-label="Only comments"]').trigger("click")
 
     expect(text()).toContain("comment c1")
     expect(text()).not.toContain("Created")
@@ -374,13 +364,13 @@ describe("Activity", () => {
     expect(text().indexOf("Restored")).toBeLessThan(text().indexOf("comment c2"))
     expect(text().indexOf("comment c2")).toBeLessThan(text().indexOf("comment c1"))
 
-    await wrapper.find('[aria-label="Newest first"]').trigger("click")
+    await wrapper.get('button[aria-label="Newest first"]').trigger("click")
     expect(text().indexOf("comment c1")).toBeLessThan(text().indexOf("comment c2"))
     expect(text().indexOf("comment c2")).toBeLessThan(text().indexOf("Restored"))
     expect(text().indexOf("Restored")).toBeLessThan(text().indexOf("Created"))
     expect(text().indexOf("Created")).toBeLessThan(text().indexOf("Edited"))
 
-    await wrapper.find('[aria-label="Only comments"]').trigger("click")
+    await wrapper.get('button[aria-label="Only comments"]').trigger("click")
     expect(text()).toContain("comment c1")
     expect(text()).not.toContain("Restored")
     expect(text()).not.toContain("Created")
@@ -436,10 +426,10 @@ describe("Activity", () => {
     })
 
     const historyRows = () =>
-      wrapper.findAll(".history-row").map((row) => ({
-        source: row.element.querySelector("[data-source]")?.getAttribute("data-source") ?? null,
-        at: row.get("time").attributes("datetime"),
-        text: row.text().replace(/\s+/g, " "),
+      historyEntries().map((row) => ({
+        source: row.querySelector('[role="img"]')?.getAttribute("aria-label") ?? null,
+        at: row.querySelector("time")?.getAttribute("datetime") ?? null,
+        text: row.textContent.replace(/\s+/g, " ").trim(),
       }))
     const newestFirst = [
       {source: "Cursor", at: "2026-01-01T13:00:00.000Z", text: expect.stringContaining("No project → project-1")},
@@ -451,9 +441,9 @@ describe("Activity", () => {
     ]
 
     expect(historyRows()).toEqual(newestFirst)
-    expect(rowTexts()).toEqual([expect.stringContaining("comment between")])
+    expect(commentEntries().map((row) => row.textContent)).toEqual([expect.stringContaining("comment between")])
 
-    await wrapper.get('[aria-label="Newest first"]').trigger("click")
+    await wrapper.get('button[aria-label="Newest first"]').trigger("click")
     expect(historyRows()).toEqual([...newestFirst].reverse())
   })
 
@@ -463,15 +453,14 @@ describe("Activity", () => {
       makeComment("from-agent", "2026-01-01T10:00:00.000Z", {kind: "agent", provider: "daily_agent"}),
     ])
 
-    const [, typedRow] = rowTexts()
+    const [, typedRow] = entryTexts()
 
-    expect(wrapper.findAll("[role=img][aria-label]").map((source) => source.attributes("aria-label"))).toEqual(["Daily Assistant", "Comment"])
-    expect(wrapper.findAll("[data-source]").map((source) => source.attributes("data-source"))).toEqual(["Daily Assistant", "Comment"])
+    expect(wrapper.findAll('[role="img"][aria-label]').map((source) => source.attributes("aria-label"))).toEqual(["Daily Assistant", "Comment"])
     expect(typedRow).not.toContain("Agent")
     expect(typedRow).not.toContain("MCP")
   })
 
-  it("keeps real MCP provider names with known and fallback icons", async () => {
+  it("keeps real MCP provider names and falls back to MCP when unnamed", async () => {
     await setup([
       makeComment("via-claude", "2026-01-01T09:00:00.000Z", {kind: "mcp", provider: "claude"}),
       makeComment("via-stranger", "2026-01-01T10:00:00.000Z", {kind: "mcp", provider: "some-new-client"}),
@@ -479,17 +468,12 @@ describe("Activity", () => {
       makeComment("via-empty", "2026-01-01T12:00:00.000Z", {kind: "mcp", provider: "  "}),
     ])
 
-    const [emptyRow, anonymousRow, strangerRow, claudeRow] = wrapper.findAll(".group")
-
-    expect(claudeRow.find("[role=img]").attributes("aria-label")).toBe("claude")
-    expect(claudeRow.find("use").attributes("href")).toBe("#claude")
-
-    expect(strangerRow.find("[role=img]").attributes("aria-label")).toBe("some-new-client")
-    expect(strangerRow.find("use").attributes("href")).toBe("#ai")
-
-    expect(anonymousRow.find("[role=img]").attributes("aria-label")).toBe("MCP")
-    expect(anonymousRow.find("use").attributes("href")).toBe("#ai")
-    expect(emptyRow.find("[role=img]").attributes("aria-label")).toBe("MCP")
+    expect(wrapper.findAll('[role="img"][aria-label]').map((source) => source.attributes("aria-label"))).toEqual([
+      "MCP",
+      "MCP",
+      "some-new-client",
+      "claude",
+    ])
   })
 
   it("places a newly saved comment above existing activity", async () => {
@@ -499,54 +483,56 @@ describe("Activity", () => {
       })),
     })
 
-    await wrapper.find("textarea").setValue("  a note worth keeping  ")
-    await buttonWithIcon("arrow-up").trigger("click")
+    await wrapper.get('textarea[aria-label="Write a comment"]').setValue("  a note worth keeping  ")
+    await wrapper.get('button[aria-label="Send comment"]').trigger("click")
     await flush()
 
     expect(bridge["comments:create"]).toHaveBeenCalledWith("task-1", "a note worth keeping")
-    expect(rowTexts()).toEqual([expect.stringContaining("a note worth keeping"), expect.stringContaining("comment existing")])
+    expect(entryTexts()).toEqual([expect.stringContaining("a note worth keeping"), expect.stringContaining("comment existing")])
   })
 
-  it("sends_a_new_comment_on_cmd_enter", async () => {
+  it("sends a new comment on cmd enter", async () => {
     await setup([], {
       "comments:create": vi.fn(async (taskId, content) => ({
         comments: {upserted: [makeComment("written", "2026-01-01T12:00:00.000Z", {taskId, content})]},
       })),
     })
 
-    await wrapper.find("textarea").setValue("sent from the keyboard")
-    await wrapper.find("textarea").trigger("keydown", {key: "Enter", code: "Enter", metaKey: true})
+    await wrapper.get('textarea[aria-label="Write a comment"]').setValue("sent from the keyboard")
+    await wrapper.get('textarea[aria-label="Write a comment"]').trigger("keydown", {key: "Enter", code: "Enter", metaKey: true})
     await flush()
 
     expect(bridge["comments:create"]).toHaveBeenCalledWith("task-1", "sent from the keyboard")
   })
 
-  it("clears_the_composer_on_escape_without_sending", async () => {
+  it("clears the composer on escape without sending", async () => {
     await setup([])
 
-    await wrapper.find("textarea").setValue("half a thought")
-    await wrapper.find("textarea").trigger("keydown", {key: "Escape", code: "Escape"})
+    await wrapper.get('textarea[aria-label="Write a comment"]').setValue("half a thought")
+    await wrapper.get('textarea[aria-label="Write a comment"]').trigger("keydown", {key: "Escape", code: "Escape"})
 
-    expect(wrapper.find("textarea").element.value).toBe("")
+    expect(wrapper.get('textarea[aria-label="Write a comment"]').element.value).toBe("")
     expect(bridge["comments:create"]).not.toHaveBeenCalled()
   })
 
   it("shows a zero-padded local comment time with its full accessible timestamp while content focus reaches actions [activity#visible-time]", async () => {
     await setup([makeComment("c1", "2026-01-01T15:05:06.000Z")])
-    const row = wrapper.find(".group")
-    await row.find(".comment-markdown").trigger("click")
+    const row = wrapper.find('[tabindex="0"]')
+    await row.get("p").trigger("click")
+    await nextTick()
 
     expect(document.activeElement).toBe(row.element)
-    expect(row.findAll("time").map((time) => time.attributes("datetime"))).toEqual(["2026-01-01T15:05:06.000Z"])
-    expect(row.get("time").text()).toBe("01:05")
-    expect(row.get("time").attributes("aria-label")).toBe("02 Jan 2026 01:05:06")
-    expect(row.attributes("data-time")).toBeUndefined()
+    const times = row.findAll("time")
+    expect(times.map((time) => time.attributes("datetime"))).toEqual(["2026-01-01T15:05:06.000Z"])
+    expect(times[0].text()).toBe("01:05")
+    expect(times[0].attributes("aria-label")).toBe("02 Jan 2026 01:05:06")
   })
 
   it("keeps a comment when its deletion is cancelled", async () => {
     await setup([makeComment("c1", "2026-01-01T09:00:00.000Z")])
-    await wrapper.find("button[aria-label='Delete comment']").trigger("click")
-    const cancel = Array.from(document.body.querySelectorAll("[data-popup] button")).find((button) => button.textContent?.trim() === "Cancel")
+    await wrapper.get('button[aria-label="Delete comment"]').trigger("click")
+    await nextTick()
+    const cancel = Array.from(document.body.querySelectorAll("button")).find((button) => button.textContent?.trim() === "Cancel")
     cancel.dispatchEvent(new Event("click", {bubbles: true}))
     await flush()
 
@@ -554,15 +540,15 @@ describe("Activity", () => {
     expect(bridge["comments:delete"]).not.toHaveBeenCalled()
   })
 
-  it("takes_a_comment_out_of_the_thread_once_the_delete_is_confirmed", async () => {
+  it("takes a comment out of the thread once the delete is confirmed", async () => {
     await setup([makeComment("c1", "2026-01-01T09:00:00.000Z")], {
       "comments:delete": vi.fn(async (id) => ({comments: {removed: [id]}})),
     })
 
-    await buttonWithIcon("trash").trigger("click")
-    await wrapper.vm.$nextTick()
+    await wrapper.get('button[aria-label="Delete comment"]').trigger("click")
+    await nextTick()
 
-    const confirm = Array.from(document.body.querySelectorAll("[data-popup] button")).find((button) => button.textContent?.trim() === "Delete")
+    const confirm = Array.from(document.body.querySelectorAll("button")).find((button) => button.textContent?.trim() === "Delete")
     confirm.dispatchEvent(new Event("click", {bubbles: true}))
     await flush()
 

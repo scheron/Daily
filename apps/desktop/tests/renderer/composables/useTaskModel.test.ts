@@ -8,8 +8,10 @@ import {mockBridgeIPC} from "../../helpers/bridgeIPC"
 import {makeTask} from "../../helpers/taskFixtures"
 
 describe("useTaskModel — updateTaskPriority", () => {
+  let bridge
+
   beforeEach(() => {
-    mockBridgeIPC()
+    bridge = mockBridgeIPC({"tasks:update": vi.fn().mockResolvedValue({})})
     setActivePinia(createPinia())
   })
 
@@ -17,25 +19,28 @@ describe("useTaskModel — updateTaskPriority", () => {
     const {useTasksStore} = await import("../../../src/renderer/src/stores/tasks")
     const {useTaskModel} = await import("../../../src/renderer/src/ui/modules/TaskBoard/{fragments}/TaskCard/composables/useTaskModel")
 
-    const updateTask = vi.spyOn(useTasksStore(), "updateTask").mockResolvedValue(true)
-    const model = useTaskModel(ref({id: "task-1", branchId: "main", priority}))
-    return {model, updateTask}
+    const tasks = useTasksStore()
+    tasks.tasks = [makeTask({id: "task-1", branchId: "main", priority})]
+    const model = useTaskModel(ref(tasks.tasks[0]))
+    return {model, tasks}
   }
 
   it("writes_nothing_when_the_picked_level_is_the_current_one", async () => {
-    const {model, updateTask} = await setup("high")
+    const {model, tasks} = await setup("high")
 
     await model.updateTaskPriority("high")
 
-    expect(updateTask).not.toHaveBeenCalled()
+    expect(bridge["tasks:update"]).not.toHaveBeenCalled()
+    expect(tasks.findTaskById("task-1")?.priority).toBe("high")
   })
 
   it("writes_the_picked_level_when_it_differs", async () => {
-    const {model, updateTask} = await setup("high")
+    const {model, tasks} = await setup("high")
 
     await model.updateTaskPriority("urgent")
 
-    expect(updateTask).toHaveBeenCalledWith("task-1", {priority: "urgent"})
+    expect(bridge["tasks:update"]).toHaveBeenCalledWith("task-1", {priority: "urgent"})
+    expect(tasks.findTaskById("task-1")?.priority).toBe("urgent")
   })
 })
 

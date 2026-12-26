@@ -1,65 +1,78 @@
 // @vitest-environment happy-dom
 // @ts-nocheck
-import {defineComponent, ref} from "vue"
-import {afterEach, describe, expect, it, vi} from "vitest"
+import {defineComponent} from "vue"
+import {createPinia, setActivePinia} from "pinia"
+import {afterEach, beforeEach, describe, expect, it} from "vitest"
 
-import {mount} from "@vue/test-utils"
-
-const close = vi.fn()
-
-vi.mock("../../../../src/renderer/src/ui/modules/RightPanel/composables/useTaskEditor", () => ({
-  useTaskEditor: () => ({isOpen: ref(true), canSave: ref(false), close, commitDraft: vi.fn(), commitDraftAndClose: vi.fn()}),
-}))
+import {flushPromises, mount} from "@vue/test-utils"
+import {mockBridgeIPC} from "../../../helpers/bridgeIPC"
+import {makeTask} from "../../../helpers/taskFixtures"
 
 describe("useEditorShortcuts", () => {
   let wrapper = null
 
-  afterEach(() => {
+  beforeEach(() => {
+    mockBridgeIPC()
+    setActivePinia(createPinia())
+  })
+
+  afterEach(async () => {
     wrapper?.unmount()
     wrapper = null
-    close.mockClear()
+    const {openedSubtaskId, useSubtaskEditorOpen} =
+      await import("../../../../src/renderer/src/ui/modules/RightPanel/composables/useSubtaskEditorOpen")
+    openedSubtaskId.value = null
+    useSubtaskEditorOpen().value = false
   })
 
   async function setup() {
+    const {useTasksStore} = await import("../../../../src/renderer/src/stores/tasks")
+    const {useTaskEditorStore} = await import("../../../../src/renderer/src/stores/task-editor")
     const {useEditorShortcuts} = await import("../../../../src/renderer/src/ui/modules/RightPanel/composables/useEditorShortcuts")
-    const {useSubtaskEditorOpen} = await import("../../../../src/renderer/src/ui/modules/RightPanel/composables/useSubtaskEditorOpen")
+    const {openedSubtaskId, useSubtaskEditorOpen} =
+      await import("../../../../src/renderer/src/ui/modules/RightPanel/composables/useSubtaskEditorOpen")
+
+    const task = makeTask({id: "task-1"})
+    useTasksStore().tasks = [task]
+    const editor = useTaskEditorStore()
+    editor.open(task.id)
+
     wrapper = mount(defineComponent({setup: () => (useEditorShortcuts(), {}), template: "<div />"}))
-    return useSubtaskEditorOpen()
+    return {editor, openedSubtaskId, isSubtaskEditorOpen: useSubtaskEditorOpen()}
   }
 
-  function pressEscape() {
+  async function pressEscape() {
     window.dispatchEvent(new KeyboardEvent("keydown", {key: "Escape", code: "Escape", cancelable: true}))
+    await flushPromises()
   }
 
-  it("closes_the_panel_on_escape", async () => {
-    const isSubtaskEditorOpen = await setup()
+  it("closes the panel on Escape", async () => {
+    const {editor, isSubtaskEditorOpen} = await setup()
     isSubtaskEditorOpen.value = false
 
-    pressEscape()
+    await pressEscape()
 
-    expect(close).toHaveBeenCalledTimes(1)
+    expect(editor.isOpen).toBe(false)
   })
 
-  it("leaves_escape_alone_while_a_subtask_editor_is_open", async () => {
-    const isSubtaskEditorOpen = await setup()
+  it("leaves Escape alone while an inline subtask editor is open", async () => {
+    const {editor, isSubtaskEditorOpen} = await setup()
     isSubtaskEditorOpen.value = true
 
-    pressEscape()
+    await pressEscape()
 
-    expect(close).not.toHaveBeenCalled()
-    isSubtaskEditorOpen.value = false
+    expect(editor.isOpen).toBe(true)
   })
 
-  it("goes_back_from_a_subtask_on_escape_and_closes_on_the_next", async () => {
-    await setup()
-    const {openedSubtaskId} = await import("../../../../src/renderer/src/ui/modules/RightPanel/composables/useSubtaskEditorOpen")
+  it("goes back from a subtask view on Escape and closes the panel on the next Escape", async () => {
+    const {editor, openedSubtaskId} = await setup()
     openedSubtaskId.value = "s1"
 
-    pressEscape()
-    expect(openedSubtaskId.value).toBe(null)
-    expect(close).not.toHaveBeenCalled()
+    await pressEscape()
+    expect(openedSubtaskId.value).toBeNull()
+    expect(editor.isOpen).toBe(true)
 
-    pressEscape()
-    expect(close).toHaveBeenCalledTimes(1)
+    await pressEscape()
+    expect(editor.isOpen).toBe(false)
   })
 })

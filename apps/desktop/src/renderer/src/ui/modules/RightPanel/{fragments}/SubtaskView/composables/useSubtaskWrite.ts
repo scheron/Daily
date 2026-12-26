@@ -4,6 +4,7 @@ import {useSubtasksStore} from "@/stores/subtasks"
 import {useTaskEditorStore} from "@/stores/task-editor"
 import {openedSubtaskId} from "@/ui/modules/RightPanel/composables/useSubtaskEditorOpen"
 import {useTaskSubtasks} from "@/ui/modules/RightPanel/composables/useTaskSubtasks"
+import {useConfirmUnsavedModal} from "@/ui/overlays/ConfirmUnsavedModal"
 
 import type {Subtask} from "@daily/protocol"
 
@@ -13,6 +14,7 @@ export function useSubtaskWrite(subtaskId: Subtask["id"]) {
   const taskEditorStore = useTaskEditorStore()
   const subtasksStore = useSubtasksStore()
   const {subtasks, addSubtask, updateSubtask, removeSubtask, makeTask: makeSubtask} = useTaskSubtasks()
+  const {open: confirmLeaveIfDirty} = useConfirmUnsavedModal()
 
   const taskId = taskEditorStore.editingTaskId
   const targetId = ref(subtaskId)
@@ -90,14 +92,22 @@ export function useSubtaskWrite(subtaskId: Subtask["id"]) {
       removed = ok
       return ok
     })
-    if (!deleted) leaving = false
+    if (deleted) openedSubtaskId.value = null
+    else leaving = false
     return deleted
   }
 
-  async function startMakeTask() {
+  async function makeTask() {
+    if (!(await flush())) return null
+    if (!(await confirmLeaveIfDirty())) return null
     leaving = true
     const task = await makeSubtask(targetId.value)
-    if (!task) leaving = false
+    if (!task) {
+      leaving = false
+      return null
+    }
+    openedSubtaskId.value = null
+    await taskEditorStore.open(task.id)
     return task
   }
 
@@ -106,5 +116,5 @@ export function useSubtaskWrite(subtaskId: Subtask["id"]) {
     void flush()
   })
 
-  return {content, subtask, isDeleting, onContentChange, flush, toggleDone, remove, startMakeTask}
+  return {content, subtask, isDeleting, onContentChange, flush, toggleDone, remove, makeTask}
 }

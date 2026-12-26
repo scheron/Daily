@@ -8,7 +8,7 @@ import BaseIcon from "@/ui/base/BaseIcon.vue"
 import {nestedTarget} from "@/ui/modules/RightPanel/nestedTarget"
 import {cn} from "@/utils/ui/tailwindcss"
 import {toActivityDateLabel} from "../../utils/toActivityDateLabel"
-import HistoryEvent from "../History/{fragments}/HistoryEvent.vue"
+import HistoryEvent from "../History/{fragments}/HistoryEvent"
 import CommentItem from "./{fragments}/CommentItem"
 
 import type {TaskComment} from "@daily/protocol"

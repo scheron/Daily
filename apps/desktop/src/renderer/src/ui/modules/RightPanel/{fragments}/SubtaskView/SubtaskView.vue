@@ -11,7 +11,6 @@ import {useTaskEditor} from "@/ui/modules/RightPanel/composables/useTaskEditor"
 import {nestedTarget} from "@/ui/modules/RightPanel/nestedTarget"
 import {getTaskTitle} from "@/ui/modules/RightPanel/utils/getTaskTitle"
 import ConfirmPopup from "@/ui/overlays/ConfirmPopup.vue"
-import {useConfirmUnsavedModal} from "@/ui/overlays/ConfirmUnsavedModal"
 import {useSubtaskWrite} from "./composables/useSubtaskWrite"
 
 import type {Subtask} from "@daily/protocol"
@@ -23,7 +22,6 @@ const editorRef = useTemplateRef<InstanceType<typeof MarkdownEditor>>("editor")
 
 const {localContent} = useTaskEditor()
 const saved = props.subtaskId ? useSubtaskWrite(props.subtaskId) : null
-const {open: confirmLeaveIfDirty} = useConfirmUnsavedModal()
 
 const parentTitle = computed(() => getTaskTitle(localContent.value) || "Task")
 const content = computed(() => saved?.content.value ?? taskEditorStore.subtaskDraft?.content ?? "")
@@ -44,17 +42,12 @@ function back() {
   }
 }
 
-async function onDelete() {
-  if (await saved?.remove()) openedSubtaskId.value = null
+function onDelete() {
+  void saved?.remove()
 }
 
-async function onMakeTask() {
-  if (!saved || !(await saved.flush())) return
-  if (!(await confirmLeaveIfDirty())) return
-  const task = await saved.startMakeTask()
-  if (!task) return
-  openedSubtaskId.value = null
-  await taskEditorStore.open(task.id)
+function onMakeTask() {
+  void saved?.makeTask()
 }
 
 onMounted(async () => {
@@ -85,7 +78,7 @@ onMounted(async () => {
           @confirm="onDelete"
         >
           <template #trigger="{show}">
-            <BaseButton variant="error-ghost" icon="trash" size="sm" tooltip="Delete" @click="show" />
+            <BaseButton variant="error-ghost" icon="trash" size="sm" tooltip="Delete" aria-label="Delete subtask" @click="show" />
           </template>
         </ConfirmPopup>
       </div>
@@ -96,6 +89,7 @@ onMounted(async () => {
         <label v-if="saved" class="flex items-center gap-2 px-4 py-2 text-sm">
           <BaseCheckbox
             :model-value="saved.subtask.value?.done ?? false"
+            aria-label="Done"
             :disabled="saved.isDeleting.value"
             class="size-4 rounded-full"
             @click.prevent="saved.toggleDone"

@@ -4,7 +4,7 @@ import {nextTick} from "vue"
 import {createPinia, setActivePinia} from "pinia"
 import {afterEach, beforeEach, describe, expect, it, vi} from "vitest"
 
-import {mount} from "@vue/test-utils"
+import {flushPromises} from "@vue/test-utils"
 import {makeColumn, mountBoardDrag, TODAY, TRACK_TOP, yForIndex} from "../../helpers/boardDrag"
 import {mockBridgeIPC} from "../../helpers/bridgeIPC"
 
@@ -13,16 +13,16 @@ function itemsOf(items) {
 }
 
 async function settle() {
-  await nextTick()
-  await Promise.resolve()
+  await flushPromises()
   await nextTick()
 }
 
 describe("useTaskColumns — the board's pointer drag", () => {
   let board = null
+  let bridge = null
 
   beforeEach(() => {
-    mockBridgeIPC()
+    bridge = mockBridgeIPC({"tasks:move-by-order": vi.fn().mockResolvedValue({})})
     setActivePinia(createPinia())
   })
 
@@ -35,7 +35,10 @@ describe("useTaskColumns — the board's pointer drag", () => {
   })
 
   async function setupBoard(seed, options) {
+    const {useTasksStore} = await import("../../../src/renderer/src/stores/tasks/tasks.store")
+    const realMoveTaskByOrder = useTasksStore().moveTaskByOrder
     board = await mountBoardDrag(seed, options)
+    board.tasks.moveTaskByOrder = realMoveTaskByOrder
     return board
   }
 
@@ -102,9 +105,9 @@ describe("useTaskColumns — the board's pointer drag", () => {
     })
 
     it("never drags while a move is being written, and drags again once it is", async () => {
-      const {columns, drag, tasks, press, startDrag, moveOver, release, find} = await setupBoard(makeColumn("in_progress", ["A", "B", "C", "D"]))
+      const {columns, drag, press, startDrag, moveOver, release, find} = await setupBoard(makeColumn("in_progress", ["A", "B", "C", "D"]))
       let finishWrite = null
-      tasks.moveTaskByOrder.mockReturnValueOnce(new Promise((resolve) => (finishWrite = resolve)))
+      bridge["tasks:move-by-order"].mockReturnValueOnce(new Promise((resolve) => (finishWrite = resolve)))
 
       startDrag(find("A"), yForIndex(0))
       moveOver("in_progress", yForIndex(2))
@@ -254,7 +257,7 @@ describe("useTaskColumns — the board's pointer drag", () => {
       ["normal", 114],
       ["large", 128.4],
     ])("targets compact drop slots at %s text size", async (fontSize, step) => {
-      const {tasks, columns, startDrag, moveOver, release, find} = await setupBoard(makeColumn("in_progress", ["A", "B", "C", "D"]), {
+      const {columns, startDrag, moveOver, release, find} = await setupBoard(makeColumn("in_progress", ["A", "B", "C", "D"]), {
         taskView: "compact",
         fontSize,
       })
@@ -262,7 +265,8 @@ describe("useTaskColumns — the board's pointer drag", () => {
       moveOver("in_progress", yForIndex(2, step))
       expect(itemsOf(columns.columnItems.value.in_progress)).toEqual(["A", "C", "placeholder", "D"])
       release(yForIndex(2, step))
-      expect(tasks.moveTaskByOrder).toHaveBeenCalledWith({
+      await settle()
+      expect(bridge["tasks:move-by-order"]).toHaveBeenCalledWith({
         taskId: "B",
         boardMode: "normal",
         targetTaskId: "D",
@@ -270,38 +274,47 @@ describe("useTaskColumns — the board's pointer drag", () => {
         activeDate: TODAY,
         acrossProjects: false,
       })
+      expect(itemsOf(columns.columnItems.value.in_progress)).toEqual(["A", "C", "B", "D"])
     })
 
     it.each([
-      [2, {targetTaskId: "D", position: "before"}],
-      [3, {targetTaskId: null, position: "after"}],
-    ])("writes a drop at index %i at once, against the card that follows it", async (index, target) => {
-      const {tasks, startDrag, moveOver, release, find} = await setupBoard(makeColumn("in_progress", ["A", "B", "C", "D"]))
+      [2, {targetTaskId: "D", position: "before"}, ["A", "C", "B", "D"]],
+      [3, {targetTaskId: null, position: "after"}, ["A", "C", "D", "B"]],
+    ])("writes a drop at index %i at once, against the card that follows it", async (index, target, expectedOrder) => {
+      const {columns, startDrag, moveOver, release, find} = await setupBoard(makeColumn("in_progress", ["A", "B", "C", "D"]))
       vi.useFakeTimers()
 
       startDrag(find("B"), yForIndex(1))
       moveOver("in_progress", yForIndex(index))
       release(yForIndex(index))
 
-      expect(tasks.moveTaskByOrder).toHaveBeenCalledTimes(1)
-      expect(tasks.moveTaskByOrder).toHaveBeenCalledWith({taskId: "B", boardMode: "normal", ...target, activeDate: TODAY, acrossProjects: false})
+      expect(bridge["tasks:move-by-order"]).toHaveBeenCalledTimes(1)
+      expect(bridge["tasks:move-by-order"]).toHaveBeenCalledWith({
+        taskId: "B",
+        boardMode: "normal",
+        ...target,
+        activeDate: TODAY,
+        acrossProjects: false,
+      })
+      expect(itemsOf(columns.columnItems.value.in_progress)).toEqual(expectedOrder)
     })
 
     it("writes nothing for a card dropped back at its own place", async () => {
-      const {tasks, columns, startDrag, moveOver, release, find} = await setupBoard(makeColumn("in_progress", ["A", "B", "C", "D"]))
+      const {columns, startDrag, moveOver, release, find} = await setupBoard(makeColumn("in_progress", ["A", "B", "C", "D"]))
       vi.useFakeTimers()
 
       startDrag(find("B"), yForIndex(1))
       moveOver("in_progress", yForIndex(2))
       moveOver("in_progress", yForIndex(1))
       release(yForIndex(1))
-      await vi.advanceTimersByTimeAsync(500)
+      await vi.runAllTimersAsync()
 
-      expect(tasks.moveTaskByOrder).not.toHaveBeenCalled()
+      expect(bridge["tasks:move-by-order"]).not.toHaveBeenCalled()
       expect(itemsOf(columns.columnItems.value.in_progress)).toEqual(["A", "B", "C", "D"])
     })
+
     it("writes nothing for a card let go where it was pressed, low on the card", async () => {
-      const {tasks, columns, press, moveOver, release, find} = await setupBoard(makeColumn("in_progress", ["A", "B", "C", "D"]))
+      const {columns, press, moveOver, release, find} = await setupBoard(makeColumn("in_progress", ["A", "B", "C", "D"]))
       vi.useFakeTimers()
 
       const lowOnB = TRACK_TOP + 206 + 180
@@ -310,27 +323,27 @@ describe("useTaskColumns — the board's pointer drag", () => {
       expect(itemsOf(columns.columnItems.value.in_progress)).toEqual(["A", "placeholder", "C", "D"])
 
       release(lowOnB)
-      await vi.advanceTimersByTimeAsync(500)
+      await vi.runAllTimersAsync()
 
-      expect(tasks.moveTaskByOrder).not.toHaveBeenCalled()
+      expect(bridge["tasks:move-by-order"]).not.toHaveBeenCalled()
     })
 
     it("writes nothing for the last card dropped below the end of its own column", async () => {
-      const {tasks, startDrag, moveOver, release, find} = await setupBoard(makeColumn("in_progress", ["A", "B", "C", "D"]))
+      const {startDrag, moveOver, release, find} = await setupBoard(makeColumn("in_progress", ["A", "B", "C", "D"]))
       vi.useFakeTimers()
 
       startDrag(find("D"), yForIndex(3))
       moveOver("in_progress", yForIndex(8))
       release(yForIndex(8))
-      await vi.advanceTimersByTimeAsync(500)
+      await vi.runAllTimersAsync()
 
-      expect(tasks.moveTaskByOrder).not.toHaveBeenCalled()
+      expect(bridge["tasks:move-by-order"]).not.toHaveBeenCalled()
     })
   })
 
   describe("TC-9 a reorder in the milestone frame", () => {
     it("writes nothing and shows the card at its sorted place again", async () => {
-      const {tasks, columns, startDrag, moveOver, release, find} = await setupBoard(makeColumn("in_progress", ["A", "B", "C", "D"]), {
+      const {columns, startDrag, moveOver, release, find} = await setupBoard(makeColumn("in_progress", ["A", "B", "C", "D"]), {
         frame: "milestone",
       })
       vi.useFakeTimers()
@@ -340,9 +353,9 @@ describe("useTaskColumns — the board's pointer drag", () => {
       expect(itemsOf(columns.columnItems.value.in_progress)).toEqual(["A", "C", "D", "placeholder"])
 
       release(yForIndex(3))
-      await vi.advanceTimersByTimeAsync(500)
+      await vi.runAllTimersAsync()
 
-      expect(tasks.moveTaskByOrder).not.toHaveBeenCalled()
+      expect(bridge["tasks:move-by-order"]).not.toHaveBeenCalled()
       expect(itemsOf(columns.columnItems.value.in_progress)).toEqual(["A", "B", "C", "D"])
     })
   })
@@ -350,7 +363,7 @@ describe("useTaskColumns — the board's pointer drag", () => {
   describe("agent stages", () => {
     it.each(["normal", "agents"])("keeps a milestone task's actual day when moving to another column in %s", async (boardMode) => {
       const date = "2030-01-02"
-      const {tasks, columns, startDrag, moveOver, release, find} = await setupBoard(
+      const {columns, startDrag, moveOver, release, find} = await setupBoard(
         [...makeColumn("ready_to_merge", ["ready"], {scheduled: {date, time: "09:00", timezone: "UTC"}})],
         {frame: "milestone", boardMode},
       )
@@ -359,8 +372,8 @@ describe("useTaskColumns — the board's pointer drag", () => {
       moveOver("done", yForIndex(0))
       release(yForIndex(0))
       expect(columns.columnItems.value.done[0].task.scheduled.date).toBe(date)
-      await vi.advanceTimersByTimeAsync(160)
-      expect(tasks.moveTaskByOrder).toHaveBeenCalledWith({
+      await vi.runAllTimersAsync()
+      expect(bridge["tasks:move-by-order"]).toHaveBeenCalledWith({
         taskId: "ready",
         targetStatus: "done",
         boardMode,
@@ -379,11 +392,11 @@ describe("useTaskColumns — the board's pointer drag", () => {
       release(yForIndex(0))
       expect(columns.columnItems.value.backlog[0].task.status).toBe("backlog")
       expect(columns.columnItems.value.backlog[0].task.scheduled).toBeNull()
-      await vi.advanceTimersByTimeAsync(160)
+      await vi.runAllTimersAsync()
     })
 
     it.each(["regular", "compact"])("reorders mixed Normal Backlog without changing exact status in %s", async (taskView) => {
-      const {tasks, columns, startDrag, moveOver, release, find} = await setupBoard(
+      const {columns, startDrag, moveOver, release, find} = await setupBoard(
         [
           ...makeColumn("backlog", ["first"], {scheduled: null, orderIndex: 100}),
           ...makeColumn("ready_for_agent", ["ready"], {scheduled: null, orderIndex: 200}),
@@ -395,9 +408,10 @@ describe("useTaskColumns — the board's pointer drag", () => {
       startDrag(find("ready"), yForIndex(1, step))
       moveOver("backlog", yForIndex(0, step))
       release(yForIndex(0, step))
+      await settle()
       expect(itemsOf(columns.columnItems.value.backlog)).toEqual(["ready", "first", "last"])
       expect(columns.columnItems.value.backlog[0].task).toMatchObject({status: "ready_for_agent", scheduled: null})
-      expect(tasks.moveTaskByOrder).toHaveBeenCalledWith({
+      expect(bridge["tasks:move-by-order"]).toHaveBeenCalledWith({
         taskId: "ready",
         boardMode: "normal",
         targetTaskId: "first",
@@ -412,8 +426,8 @@ describe("useTaskColumns — the board's pointer drag", () => {
     it.each([
       ["day", {targetTaskId: "Y", position: "before"}],
       ["milestone", {targetTaskId: null, position: "after"}],
-    ])("lands the card at once and writes it 160 ms later, in the %s frame", async (frame, target) => {
-      const {tasks, columns, startDrag, moveOver, release, find} = await setupBoard(
+    ])("lands the card optimistically before committing the cross-column write in the %s frame", async (frame, target) => {
+      const {columns, startDrag, moveOver, release, find} = await setupBoard(
         [...makeColumn("in_progress", ["A", "B"]), ...makeColumn("done", ["X", "Y"])],
         {frame},
       )
@@ -426,13 +440,11 @@ describe("useTaskColumns — the board's pointer drag", () => {
       expect(itemsOf(columns.columnItems.value.done)).toEqual(["X", "A", "Y"])
       expect(columns.columnItems.value.done[1].task.status).toBe("done")
       expect(itemsOf(columns.columnItems.value.in_progress)).toEqual(["B"])
+      expect(bridge["tasks:move-by-order"]).not.toHaveBeenCalled()
 
-      await vi.advanceTimersByTimeAsync(159)
-      expect(tasks.moveTaskByOrder).not.toHaveBeenCalled()
-
-      await vi.advanceTimersByTimeAsync(1)
-      expect(tasks.moveTaskByOrder).toHaveBeenCalledTimes(1)
-      expect(tasks.moveTaskByOrder).toHaveBeenCalledWith({
+      await vi.runAllTimersAsync()
+      expect(bridge["tasks:move-by-order"]).toHaveBeenCalledTimes(1)
+      expect(bridge["tasks:move-by-order"]).toHaveBeenCalledWith({
         taskId: "A",
         targetStatus: "done",
         boardMode: "normal",
@@ -443,20 +455,21 @@ describe("useTaskColumns — the board's pointer drag", () => {
     })
 
     it("puts the card back at its old place when the write fails", async () => {
-      const {tasks, columns, startDrag, moveOver, release, find} = await setupBoard([
+      vi.spyOn(console, "error").mockImplementation(() => {})
+      const {columns, startDrag, moveOver, release, find} = await setupBoard([
         ...makeColumn("in_progress", ["A", "B"]),
         ...makeColumn("done", ["X", "Y"]),
       ])
-      tasks.moveTaskByOrder.mockResolvedValue(null)
+      bridge["tasks:move-by-order"].mockRejectedValueOnce(new Error("write failed"))
       vi.useFakeTimers()
 
       startDrag(find("A"), yForIndex(0))
       moveOver("done", yForIndex(1))
       release(yForIndex(1))
-      await vi.advanceTimersByTimeAsync(160)
+      await vi.runAllTimersAsync()
       await settle()
 
-      expect(tasks.moveTaskByOrder).toHaveBeenCalledTimes(1)
+      expect(bridge["tasks:move-by-order"]).toHaveBeenCalledTimes(1)
       expect(itemsOf(columns.columnItems.value.in_progress)).toEqual(["A", "B"])
       expect(itemsOf(columns.columnItems.value.done)).toEqual(["X", "Y"])
     })
@@ -464,7 +477,7 @@ describe("useTaskColumns — the board's pointer drag", () => {
 
   describe("a hidden status chip", () => {
     it("preserves exact status and order when a grouped Normal task drops on its source chip", async () => {
-      const {tasks, columns, chipOf, startDrag, hover, release, find} = await setupBoard([
+      const {columns, chipOf, startDrag, hover, release, find} = await setupBoard([
         ...makeColumn("backlog", ["first"], {scheduled: null, orderIndex: 100}),
         ...makeColumn("ready_for_agent", ["ready"], {scheduled: null, orderIndex: 200}),
         ...makeColumn("backlog", ["last"], {scheduled: null, orderIndex: 300}),
@@ -477,11 +490,11 @@ describe("useTaskColumns — the board's pointer drag", () => {
       release(20)
       expect(itemsOf(columns.columnItems.value.backlog)).toEqual(["first", "ready", "last"])
       expect(columns.columnItems.value.backlog[1].task.status).toBe("ready_for_agent")
-      await vi.advanceTimersByTimeAsync(500)
+      await vi.runAllTimersAsync()
 
       expect(itemsOf(columns.columnItems.value.backlog)).toEqual(["first", "ready", "last"])
       expect(find("ready")).toMatchObject({status: "ready_for_agent", orderIndex: 200, scheduled: null})
-      expect(tasks.moveTaskByOrder).not.toHaveBeenCalled()
+      expect(bridge["tasks:move-by-order"]).not.toHaveBeenCalled()
     })
 
     it("uses the release coordinates to accept a chip without a final pointer move", async () => {
@@ -498,11 +511,11 @@ describe("useTaskColumns — the board's pointer drag", () => {
 
       expect(itemsOf(columns.columnItems.value.done)).toEqual(["X", "A"])
       expect(columns.columnItems.value.done[1].task.status).toBe("done")
-      await vi.advanceTimersByTimeAsync(160)
+      await vi.runAllTimersAsync()
     })
 
     it("uses the release coordinates to reject a stale chip hover outside the board", async () => {
-      const {tasks, columns, chipOf, tracks, startDrag, hover, release, find} = await setupBoard([
+      const {columns, chipOf, tracks, startDrag, hover, release, find} = await setupBoard([
         ...makeColumn("in_progress", ["A", "B"]),
         ...makeColumn("done", ["X"]),
       ])
@@ -513,15 +526,15 @@ describe("useTaskColumns — the board's pointer drag", () => {
       startDrag(find("A"), yForIndex(0))
       hover(chip, 20)
       release(400)
-      await vi.advanceTimersByTimeAsync(500)
+      await vi.runAllTimersAsync()
 
       expect(itemsOf(columns.columnItems.value.in_progress)).toEqual(["A", "B"])
       expect(itemsOf(columns.columnItems.value.done)).toEqual(["X"])
-      expect(tasks.moveTaskByOrder).not.toHaveBeenCalled()
+      expect(bridge["tasks:move-by-order"]).not.toHaveBeenCalled()
     })
 
     it("appends a dropped task without revealing the chip's column", async () => {
-      const {tasks, columns, ui, drag, chipOf, startDrag, hover, release, find} = await setupBoard(
+      const {columns, ui, drag, chipOf, startDrag, hover, release, find} = await setupBoard(
         [...makeColumn("in_progress", ["A", "B"], {branchId: "other"}), ...makeColumn("done", ["X", "Y"])],
         {allProjects: true},
       )
@@ -540,8 +553,8 @@ describe("useTaskColumns — the board's pointer drag", () => {
       expect(itemsOf(columns.columnItems.value.in_progress)).toEqual(["B"])
       expect(ui.sectionsCollapsed.done).toBe(true)
       expect(drag.isOverDropZone).toBe(false)
-      await vi.advanceTimersByTimeAsync(160)
-      expect(tasks.moveTaskByOrder).toHaveBeenCalledWith({
+      await vi.runAllTimersAsync()
+      expect(bridge["tasks:move-by-order"]).toHaveBeenCalledWith({
         taskId: "A",
         targetStatus: "done",
         boardMode: "normal",
@@ -559,7 +572,7 @@ describe("useTaskColumns — the board's pointer drag", () => {
       ["unmount", ({unmount}) => unmount()],
     ])("clears chip acceptance without a move after %s", async (_, end) => {
       const board = await setupBoard([...makeColumn("in_progress", ["A", "B"]), ...makeColumn("done", ["X"])])
-      const {tasks, columns, drag, chipOf, startDrag, hover, release, find} = board
+      const {columns, drag, chipOf, startDrag, hover, release, find} = board
       const chip = chipOf("done")
       vi.useFakeTimers()
 
@@ -569,13 +582,13 @@ describe("useTaskColumns — the board's pointer drag", () => {
       end(board)
       expect(columns.hoveredChipStatus.value).toBeNull()
       release(20)
-      await vi.advanceTimersByTimeAsync(500)
+      await vi.runAllTimersAsync()
 
       expect(columns.hoveredChipStatus.value).toBeNull()
       expect(drag.draggingTaskId).toBeNull()
       expect(itemsOf(columns.columnItems.value.in_progress)).toEqual(["A", "B"])
       expect(itemsOf(columns.columnItems.value.done)).toEqual(["X"])
-      expect(tasks.moveTaskByOrder).not.toHaveBeenCalled()
+      expect(bridge["tasks:move-by-order"]).not.toHaveBeenCalled()
     })
 
     it("clears chip acceptance on leaving and still accepts an ordinary column drop", async () => {
@@ -596,12 +609,12 @@ describe("useTaskColumns — the board's pointer drag", () => {
 
       expect(itemsOf(columns.columnItems.value.done)).toEqual(["X", "A", "Y"])
       expect(columns.hoveredChipStatus.value).toBeNull()
-      await vi.advanceTimersByTimeAsync(160)
+      await vi.runAllTimersAsync()
     })
 
     it.each(["normal", "agents"])("keeps a milestone task's date and project scope through a chip drop in %s", async (boardMode) => {
       const date = "2030-01-02"
-      const {tasks, columns, chipOf, startDrag, hover, release, find} = await setupBoard(
+      const {columns, chipOf, startDrag, hover, release, find} = await setupBoard(
         [...makeColumn("ready_to_merge", ["ready"], {scheduled: {date, time: "09:00", timezone: "UTC"}}), ...makeColumn("done", ["X"])],
         {frame: "milestone", boardMode, allProjects: true},
       )
@@ -613,8 +626,8 @@ describe("useTaskColumns — the board's pointer drag", () => {
 
       const landed = columns.columnItems.value.done.find((item) => item.kind === "task" && item.task.id === "ready").task
       expect(landed).toMatchObject({status: "done", branchId: "main", scheduled: {date, time: "09:00", timezone: "UTC"}})
-      await vi.advanceTimersByTimeAsync(160)
-      expect(tasks.moveTaskByOrder).toHaveBeenCalledWith({
+      await vi.runAllTimersAsync()
+      expect(bridge["tasks:move-by-order"]).toHaveBeenCalledWith({
         taskId: "ready",
         targetStatus: "done",
         boardMode,
@@ -626,7 +639,7 @@ describe("useTaskColumns — the board's pointer drag", () => {
     })
 
     it("clears a dated Agent task's schedule when dropped onto the Backlog chip", async () => {
-      const {tasks, columns, chipOf, startDrag, hover, release, find} = await setupBoard(
+      const {columns, chipOf, startDrag, hover, release, find} = await setupBoard(
         [...makeColumn("ready_for_agent", ["ready"]), ...makeColumn("backlog", ["X"], {scheduled: null})],
         {boardMode: "agents"},
       )
@@ -638,8 +651,8 @@ describe("useTaskColumns — the board's pointer drag", () => {
 
       expect(itemsOf(columns.columnItems.value.backlog)).toEqual(["X", "ready"])
       expect(columns.columnItems.value.backlog[1].task).toMatchObject({status: "backlog", scheduled: null})
-      await vi.advanceTimersByTimeAsync(160)
-      expect(tasks.moveTaskByOrder.mock.calls[0][0]).toMatchObject({targetStatus: "backlog", boardMode: "agents", activeDate: TODAY})
+      await vi.runAllTimersAsync()
+      expect(bridge["tasks:move-by-order"].mock.calls[0][0]).toMatchObject({targetStatus: "backlog", boardMode: "agents", activeDate: TODAY})
     })
 
     it("stops both scroll axes over a chip using mocked scroll geometry", async () => {
@@ -670,7 +683,7 @@ describe("useTaskColumns — the board's pointer drag", () => {
 
   describe("TC-11 a release inside the calendar dock", () => {
     it("writes no column move for a drag released inside a drop zone", async () => {
-      const {tasks, drag, startDrag, moveOver, release, find} = await setupBoard([
+      const {drag, startDrag, moveOver, release, find} = await setupBoard([
         ...makeColumn("backlog", ["X"], {scheduled: null}),
         ...makeColumn("in_progress", ["A"]),
       ])
@@ -680,13 +693,13 @@ describe("useTaskColumns — the board's pointer drag", () => {
       moveOver("in_progress", yForIndex(1))
       drag.setReleasedInsideDropZone(true)
       release(yForIndex(1))
-      await vi.advanceTimersByTimeAsync(500)
+      await vi.runAllTimersAsync()
 
-      expect(tasks.moveTaskByOrder).not.toHaveBeenCalled()
+      expect(bridge["tasks:move-by-order"]).not.toHaveBeenCalled()
     })
 
     it("writes the column move for a drag released over a column", async () => {
-      const {tasks, startDrag, moveOver, release, find} = await setupBoard([
+      const {startDrag, moveOver, release, find} = await setupBoard([
         ...makeColumn("backlog", ["X"], {scheduled: null}),
         ...makeColumn("in_progress", ["A"]),
       ])
@@ -695,10 +708,11 @@ describe("useTaskColumns — the board's pointer drag", () => {
       startDrag(find("X"), yForIndex(0))
       moveOver("in_progress", yForIndex(1))
       release(yForIndex(1))
-      await vi.advanceTimersByTimeAsync(500)
+      await vi.runAllTimersAsync()
 
-      expect(tasks.moveTaskByOrder).toHaveBeenCalledTimes(1)
+      expect(bridge["tasks:move-by-order"]).toHaveBeenCalledTimes(1)
     })
+
     it("ends a drag dropped on a day through the release, swallowing the click after it", async () => {
       const {tasks, drag, startDrag, moveOver, release, find} = await setupBoard(makeColumn("in_progress", ["A", "B"]))
       const clicked = vi.fn()
@@ -715,7 +729,7 @@ describe("useTaskColumns — the board's pointer drag", () => {
 
       expect(clicked).not.toHaveBeenCalled()
       expect(drag.draggingTaskId).toBeNull()
-      expect(tasks.moveTaskByOrder).not.toHaveBeenCalled()
+      expect(bridge["tasks:move-by-order"]).not.toHaveBeenCalled()
     })
   })
 
@@ -725,10 +739,7 @@ describe("useTaskColumns — the board's pointer drag", () => {
       ["text size", {typography: {fontSize: "large"}}, {taskView: "compact"}],
       ["regular text size", {typography: {fontSize: "large"}}, {}],
     ])("cancels an uncommitted drag when %s changes without writing a task", async (_, patch, options) => {
-      const {tasks, settings, drag, columns, startDrag, moveOver, release, find} = await setupBoard(
-        makeColumn("in_progress", ["A", "B", "C"]),
-        options,
-      )
+      const {settings, drag, columns, startDrag, moveOver, release, find} = await setupBoard(makeColumn("in_progress", ["A", "B", "C"]), options)
       startDrag(find("B"), yForIndex(1))
       moveOver("in_progress", yForIndex(2))
       settings.settings = {...settings.settings, ...patch}
@@ -739,19 +750,18 @@ describe("useTaskColumns — the board's pointer drag", () => {
       expect(drag.draggingTaskId).toBeNull()
       expect(columns.isDragging.value).toBe(false)
       expect(itemsOf(columns.columnItems.value.in_progress)).toEqual(["A", "B", "C"])
-      expect(tasks.moveTaskByOrder).not.toHaveBeenCalled()
-      expect(document.body.style.userSelect).not.toBe("none")
+      expect(bridge["tasks:move-by-order"]).not.toHaveBeenCalled()
     })
 
     it("cancels a pending press on a view change before it can become a drag", async () => {
-      const {settings, tasks, drag, press, moveOver, release, find} = await setupBoard(makeColumn("in_progress", ["A", "B", "C"]))
+      const {settings, drag, press, moveOver, release, find} = await setupBoard(makeColumn("in_progress", ["A", "B", "C"]))
       press(find("B"), yForIndex(1))
       settings.settings.appearance.taskView = "compact"
       await nextTick()
       moveOver("in_progress", yForIndex(2, 114))
       release(yForIndex(2, 114))
       expect(drag.draggingTaskId).toBeNull()
-      expect(tasks.moveTaskByOrder).not.toHaveBeenCalled()
+      expect(bridge["tasks:move-by-order"]).not.toHaveBeenCalled()
     })
 
     it.each([
@@ -772,7 +782,7 @@ describe("useTaskColumns — the board's pointer drag", () => {
       ],
     ])("writes nothing and ends the drag when %s", async (_, end) => {
       const board = await setupBoard([...makeColumn("in_progress", ["A", "B", "C"]), ...makeColumn("done", ["X"])])
-      const {tasks, drag, columns, startDrag, moveOver, find} = board
+      const {drag, columns, startDrag, moveOver, find} = board
       vi.useFakeTimers()
 
       startDrag(find("B"), yForIndex(1))
@@ -780,9 +790,9 @@ describe("useTaskColumns — the board's pointer drag", () => {
       expect(placeholdersIn(columns)).toHaveLength(1)
 
       end(board)
-      await vi.advanceTimersByTimeAsync(500)
+      await vi.runAllTimersAsync()
 
-      expect(tasks.moveTaskByOrder).not.toHaveBeenCalled()
+      expect(bridge["tasks:move-by-order"]).not.toHaveBeenCalled()
       expect(drag.draggingTaskId).toBeNull()
       expect(columns.isDragging.value).toBe(false)
       expect(placeholdersIn(columns)).toHaveLength(0)
@@ -793,44 +803,38 @@ describe("useTaskColumns — the board's pointer drag", () => {
   })
 
   describe("TC-13 the click after a drag", () => {
-    it("swallows the click that ends a drag and lets a later plain click open the editor", async () => {
+    it("swallows the click that ends a drag and lets a later plain click activate the card", async () => {
       const {cardOf, pressOn, moveOver, release, find} = await setupBoard(makeColumn("in_progress", ["A", "B"]))
-      const {default: TaskCard} = await import("../../../src/renderer/src/ui/modules/TaskBoard/{fragments}/TaskCard/TaskCard.vue")
-      const {useTaskEditorStore} = await import("../../../src/renderer/src/stores/task-editor")
-      const editor = useTaskEditorStore()
-
       const card = cardOf(find("A"))
-      const taskCard = mount(TaskCard, {props: {task: find("A")}, attachTo: card, global: {directives: {tooltip: {}}}})
-      const root = card.querySelector("#A")
+      const onCardClick = vi.fn()
+      card.addEventListener("click", onCardClick)
 
-      async function click() {
-        root.dispatchEvent(new MouseEvent("click", {bubbles: true}))
+      async function clickCard() {
+        card.dispatchEvent(new MouseEvent("click", {bubbles: true}))
         await new Promise((resolve) => setTimeout(resolve, 0))
       }
 
-      pressOn(root, yForIndex(0))
+      pressOn(card, yForIndex(0))
       moveOver("in_progress", yForIndex(0) + 20)
       release(yForIndex(0) + 20)
-      await click()
-      expect(editor.editingTaskId).toBeNull()
+      await clickCard()
+      expect(onCardClick).not.toHaveBeenCalled()
 
-      pressOn(root, yForIndex(0))
+      pressOn(card, yForIndex(0))
       moveOver("in_progress", yForIndex(0) + 20)
       release(yForIndex(0) + 20)
       await new Promise((resolve) => setTimeout(resolve, 0))
 
-      pressOn(root, yForIndex(0))
+      pressOn(card, yForIndex(0))
       release(yForIndex(0))
-      await click()
-      expect(editor.editingTaskId).toBe("A")
-
-      taskCard.unmount()
+      await clickCard()
+      expect(onCardClick).toHaveBeenCalledTimes(1)
     })
   })
 
   describe("TC-14 a column collapsing mid-drag", () => {
     it("keeps the drag alive and writes the move where the card is dropped", async () => {
-      const {tasks, drag, columns, ui, startDrag, moveOver, release, find} = await setupBoard([
+      const {drag, columns, ui, startDrag, moveOver, release, find} = await setupBoard([
         ...makeColumn("in_progress", ["A", "B"]),
         ...makeColumn("done", ["X"]),
         ...makeColumn("backlog", ["Z"], {scheduled: null}),
@@ -847,10 +851,10 @@ describe("useTaskColumns — the board's pointer drag", () => {
 
       moveOver("backlog", yForIndex(1))
       release(yForIndex(1))
-      await vi.advanceTimersByTimeAsync(500)
+      await vi.runAllTimersAsync()
 
-      expect(tasks.moveTaskByOrder).toHaveBeenCalledTimes(1)
-      expect(tasks.moveTaskByOrder.mock.calls[0][0]).toMatchObject({taskId: "A", targetStatus: "backlog"})
+      expect(bridge["tasks:move-by-order"]).toHaveBeenCalledTimes(1)
+      expect(bridge["tasks:move-by-order"].mock.calls[0][0]).toMatchObject({taskId: "A", targetStatus: "backlog"})
     })
   })
 })

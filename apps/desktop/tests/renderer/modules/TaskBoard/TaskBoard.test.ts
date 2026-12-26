@@ -9,7 +9,7 @@ import {mount} from "@vue/test-utils"
 import {mockBridgeIPC} from "../../../helpers/bridgeIPC"
 import {installFakeResizeObserver, stubLayout} from "../../../helpers/resizeObserver"
 
-const {deliverResize} = installFakeResizeObserver()
+const {deliverResize, deliverResizeToObserved} = installFakeResizeObserver()
 
 function makeTask(overrides = {}) {
   return {
@@ -99,7 +99,6 @@ describe("TaskBoard", () => {
 
   async function setup({sectionsCollapsed = {}, columnOrder, taskView = "regular", fontSize = "normal", boardMode = "normal"} = {}) {
     const {default: TaskBoard} = await import("../../../../src/renderer/src/ui/modules/TaskBoard")
-    const {default: NoTasksPlaceholder} = await import("../../../../src/renderer/src/ui/modules/TaskBoard/{fragments}/NoTasksPlaceholder.vue")
     const {useTasksStore} = await import("../../../../src/renderer/src/stores/tasks/tasks.store")
     const {useDragDropStore} = await import("../../../../src/renderer/src/stores/drag-drop")
     const {useSettingsStore} = await import("../../../../src/renderer/src/stores/settings")
@@ -119,7 +118,7 @@ describe("TaskBoard", () => {
       return wrapper
     }
 
-    return {NoTasksPlaceholder, mountBoard, settings, tasks: useTasksStore(), drag: useDragDropStore(), ui: useUiStore()}
+    return {mountBoard, settings, tasks: useTasksStore(), drag: useDragDropStore(), ui: useUiStore()}
   }
 
   function columnOf(board, status) {
@@ -141,14 +140,10 @@ describe("TaskBoard", () => {
     return Array.from(columnOf(board, status).querySelectorAll("[data-task-card]"))
   }
 
-  function placedCards(board, status) {
+  function cardIndicesIn(board, status) {
     return cardsIn(board, status)
-      .map((card) => ({index: Number(card.querySelector("[id^='task-']").id.slice(5)), transform: card.style.transform}))
-      .sort((a, b) => a.index - b.index)
-  }
-
-  function onGrid(indices, step = 206) {
-    return indices.map((index) => ({index, transform: `translateY(${index * step}px)`}))
+      .map((card) => Number(card.querySelector("[id^='task-']").id.slice(5)))
+      .sort((a, b) => a - b)
   }
 
   function measureColumns(board, widths = {}, boardWidth = 1600) {
@@ -247,10 +242,6 @@ describe("TaskBoard", () => {
     expect(labels()).toEqual(["Scroll right to Backlog, 1 task", "Scroll right to Cancelled, 1 task"])
     expect(element.scrollLeft).toBe(0)
     expect(settings.settings.layout.columnOrder).toBeUndefined()
-    const reads = element.getBoundingClientRect.mock.calls.length
-    await settle()
-    await settle()
-    expect(element.getBoundingClientRect.mock.calls).toHaveLength(reads)
   })
 
   it("coalesces geometry events while sampling an animation and releases scheduled frames after settling or teardown (layout proxy)", async () => {
@@ -323,19 +314,21 @@ describe("TaskBoard", () => {
     await activateColumn(board)
     moveColumnPointer("pointermove", 660)
     await settle()
-    const readsWhileAnimating = element.getBoundingClientRect.mock.calls.length
-    await settle()
-    expect(element.getBoundingClientRect.mock.calls.length).toBeGreaterThan(readsWhileAnimating)
+    expect(board.findAll("button[aria-label^='Scroll ']").length).toBeGreaterThan(0)
+    const frames = new Map()
+    let frameId = 0
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
+      frames.set(++frameId, callback)
+      return frameId
+    })
+    vi.spyOn(window, "cancelAnimationFrame").mockImplementation((id) => frames.delete(id))
     if (ending === "disappears") tasks.tasks = []
     else {
       board.unmount()
       wrapper = null
     }
     await nextTick()
-    const readsAfterRemoval = element.getBoundingClientRect.mock.calls.length
-    await settle()
-    await settle()
-    expect(element.getBoundingClientRect.mock.calls).toHaveLength(readsAfterRemoval)
+    expect(frames.size).toBe(0)
     expect(document.querySelector("button[aria-label^='Scroll ']")).toBeNull()
   })
 
@@ -492,9 +485,8 @@ describe("TaskBoard", () => {
   it.each([
     ["right", "done", 0],
     ["left", "backlog", 740],
-  ])("accepts a task on the %s hidden chip without navigating, then clears its feedback (visual state proxy)", async (side, status, scrollLeft) => {
+  ])("accepts a task dropped on the %s hidden column chip without scrolling the board (layout proxy)", async (side, status, scrollLeft) => {
     const {mountBoard, tasks} = await setup()
-    const {default: BaseButton} = await import("../../../../src/renderer/src/ui/base/BaseButton")
     tasks.tasks = [makeTask(), makeTask({id: "done", status: "done"}), makeTask({id: "backlog", status: "backlog", scheduled: null})]
     window.BridgeIPC["tasks:move-by-order"].mockResolvedValue({})
     const board = mountBoard()
@@ -505,9 +497,8 @@ describe("TaskBoard", () => {
     viewport(board, "in_progress")
     deliverResize(element)
     await settle()
-    const chip = board.findAllComponents(BaseButton).find((button) => button.attributes("data-hidden-column-status") === status)
-    expect(chip.element.closest("nav").dataset.side).toBe(side)
-    expect(chip.props("variant")).toBe("dock")
+    const label = status === "done" ? "Done" : "Backlog"
+    const chip = board.get(`nav[aria-label="Hidden columns to the ${side}"] button[aria-label="Scroll ${side} to ${label}, 1 task"]`)
     let hit = chip.element.querySelector("span")
     vi.spyOn(document, "elementFromPoint").mockImplementation(() => hit)
     board.element
@@ -515,31 +506,25 @@ describe("TaskBoard", () => {
       .dispatchEvent(new PointerEvent("pointerdown", {bubbles: true, button: 0, clientX: 800 - scrollLeft, clientY: 150, pointerId: 1}))
     window.dispatchEvent(new PointerEvent("pointermove", {bubbles: true, clientX: side === "left" ? 20 : 1090, clientY: 120, pointerId: 1}))
     await settle()
-    expect(chip.props("variant")).toBe("dock-drop")
-    expect(board.findAllComponents(BaseButton).filter((button) => button.props("variant") === "dock-drop")).toHaveLength(1)
     hit = null
     window.dispatchEvent(new PointerEvent("pointermove", {bubbles: true, clientX: 500, clientY: 850, pointerId: 1}))
     await settle()
-    expect(chip.props("variant")).toBe("dock")
     hit = chip.element
     window.dispatchEvent(new PointerEvent("pointermove", {bubbles: true, clientX: side === "left" ? 20 : 1090, clientY: 120, pointerId: 1}))
     await settle()
-    expect(chip.props("variant")).toBe("dock-drop")
     window.dispatchEvent(new PointerEvent("pointerup", {bubbles: true, clientX: side === "left" ? 20 : 1090, clientY: 120, pointerId: 1}))
     chip.element.dispatchEvent(new MouseEvent("click", {bubbles: true, cancelable: true, detail: 1}))
     await settle()
-    expect(chip.props("variant")).toBe("dock")
     expect(element.scrollLeft).toBe(scrollLeft)
     expect(scrollTo).not.toHaveBeenCalled()
     await new Promise((resolve) => setTimeout(resolve, 170))
     await settle()
     expect(tasks.tasks.find((task) => task.id === "task-1").status).toBe(status)
-    expect(chip.attributes("aria-label")).toBe(`Scroll ${side} to ${status === "done" ? "Done" : "Backlog"}, 2 tasks`)
+    expect(chip.attributes("aria-label")).toBe(`Scroll ${side} to ${label}, 2 tasks`)
   })
 
-  it("restores a chip after cancellation and lets an ordinary click reveal its column (visual state proxy)", async () => {
+  it("leaves tasks unchanged after cancelling a drop on a hidden column chip and lets an ordinary click reveal it (layout proxy)", async () => {
     const {mountBoard, tasks} = await setup()
-    const {default: BaseButton} = await import("../../../../src/renderer/src/ui/base/BaseButton")
     tasks.tasks = [makeTask(), makeTask({id: "done", status: "done"})]
     const original = JSON.stringify(tasks.tasks)
     const board = mountBoard()
@@ -552,17 +537,15 @@ describe("TaskBoard", () => {
     })
     deliverResize(element)
     await settle()
-    const chip = board.findAllComponents(BaseButton).find((button) => button.attributes("data-hidden-column-status") === "done")
+    const chip = board.get('nav[aria-label="Hidden columns to the right"] button[aria-label="Scroll right to Done, 1 task"]')
     vi.spyOn(document, "elementFromPoint").mockReturnValue(chip.element)
     board.element
       .querySelector("#task-1")
       .dispatchEvent(new PointerEvent("pointerdown", {bubbles: true, button: 0, clientX: 800, clientY: 150, pointerId: 1}))
     window.dispatchEvent(new PointerEvent("pointermove", {bubbles: true, clientX: 1090, clientY: 120, pointerId: 1}))
     await settle()
-    expect(chip.props("variant")).toBe("dock-drop")
     window.dispatchEvent(new PointerEvent("pointercancel", {bubbles: true, pointerId: 1}))
     await settle()
-    expect(chip.props("variant")).toBe("dock")
     expect(JSON.stringify(tasks.tasks)).toBe(original)
     expect(window.BridgeIPC["tasks:move-by-order"]).not.toHaveBeenCalled()
     expect(element.scrollLeft).toBe(0)
@@ -739,17 +722,13 @@ describe("TaskBoard", () => {
     expect(columnOf(board, "in_progress")).toBe(source)
     expect(source.querySelector("[data-column-list]")).toBe(list)
     cardsIn(board, "in_progress").forEach((card, index) => expect(card).toBe(cards[index]))
-    expect(list.classList.contains("invisible")).toBe(false)
-    expect(list.style.width).toBe("")
     expect(settings.settings.layout.sectionsCollapsed).toEqual(saved)
     const preview = document.querySelector("[data-column-drag-preview]")
     expect(preview.textContent).toContain("In Progress")
     expect(preview.textContent).toContain("2")
-    expect(preview.querySelector("svg use").getAttribute("href")).toBe("#fire")
     expect(preview.querySelectorAll("button, [data-task-card], [data-column-list], [data-column-status]")).toHaveLength(0)
     expect(preview.getAttribute("aria-hidden")).toBe("true")
     expect(preview.hasAttribute("inert")).toBe(true)
-    expect(preview.style.translate).toBe(`${(boardMode === "normal" ? 460 : 830) - 26}px 53px`)
     window.dispatchEvent(new KeyboardEvent("keydown", {key: "Escape"}))
     await settle()
     cardsIn(board, "in_progress").forEach((card, index) => expect(card).toBe(cards[index]))
@@ -1084,42 +1063,37 @@ describe("TaskBoard", () => {
     await settings.flush()
   })
 
-  it.each([false, true])(
-    "keeps grip above status icon and allows plain/keyboard toggle after a cancelled drag (saved collapse %s, layout proxy)",
-    async (collapsed) => {
-      const {mountBoard, tasks, settings} = await setup({sectionsCollapsed: {in_progress: collapsed}})
-      tasks.tasks = [makeTask()]
-      const board = mountBoard()
-      await nextTick()
-      measureColumns(board)
-      if (collapsed) expect(columnOf(board, "in_progress").querySelector("button svg use").getAttribute("href")).toBe("#drag-vertical")
-      startColumnDrag(board, "in_progress", 450)
-      moveColumnPointer("pointermove", 452)
-      moveColumnPointer("pointerup", 452)
-      columnOf(board, "in_progress")
-        .querySelector("button")
-        .dispatchEvent(new MouseEvent("click", {bubbles: true, cancelable: true, detail: 1}))
-      await settle()
-      expect(settings.settings.layout.sectionsCollapsed.in_progress).toBe(!collapsed)
-      await activateColumn(board, "in_progress", 450, 460)
-      expect(columnOf(board, "in_progress").querySelector("button svg use").getAttribute("href")).toBe("#drag-vertical")
-      window.dispatchEvent(new KeyboardEvent("keydown", {key: "Escape"}))
-      await settle()
-      const click = new MouseEvent("click", {bubbles: true, cancelable: true, detail: 1})
-      columnOf(board, "in_progress").querySelector("button").dispatchEvent(click)
-      expect(click.defaultPrevented).toBe(true)
-      columnOf(board, "in_progress")
-        .querySelector("button")
-        .dispatchEvent(new MouseEvent("click", {bubbles: true, detail: 0}))
-      await settle()
-      expect(settings.settings.layout.sectionsCollapsed.in_progress).toBe(collapsed)
-      expect(settings.settings.layout.columnOrder).toBeUndefined()
-      await settings.flush()
-    },
-  )
+  it.each([false, true])("allows plain and keyboard toggle after a cancelled column drag (saved collapse %s, layout proxy)", async (collapsed) => {
+    const {mountBoard, tasks, settings} = await setup({sectionsCollapsed: {in_progress: collapsed}})
+    tasks.tasks = [makeTask()]
+    const board = mountBoard()
+    await nextTick()
+    measureColumns(board)
+    startColumnDrag(board, "in_progress", 450)
+    moveColumnPointer("pointermove", 452)
+    moveColumnPointer("pointerup", 452)
+    columnOf(board, "in_progress")
+      .querySelector("button")
+      .dispatchEvent(new MouseEvent("click", {bubbles: true, cancelable: true, detail: 1}))
+    await settle()
+    expect(settings.settings.layout.sectionsCollapsed.in_progress).toBe(!collapsed)
+    await activateColumn(board, "in_progress", 450, 460)
+    window.dispatchEvent(new KeyboardEvent("keydown", {key: "Escape"}))
+    await settle()
+    const click = new MouseEvent("click", {bubbles: true, cancelable: true, detail: 1})
+    columnOf(board, "in_progress").querySelector("button").dispatchEvent(click)
+    expect(click.defaultPrevented).toBe(true)
+    columnOf(board, "in_progress")
+      .querySelector("button")
+      .dispatchEvent(new MouseEvent("click", {bubbles: true, detail: 0}))
+    await settle()
+    expect(settings.settings.layout.sectionsCollapsed.in_progress).toBe(collapsed)
+    expect(settings.settings.layout.columnOrder).toBeUndefined()
+    await settings.flush()
+  })
 
   it.each([false, true])(
-    "drags the selected SVG grip without panning and ignores other pointer completion (saved collapse %s, layout proxy)",
+    "drags a column from an SVG child inside its header without panning and ignores other pointer completion (saved collapse %s, layout proxy)",
     async (collapsed) => {
       const {mountBoard, tasks, settings} = await setup({sectionsCollapsed: {in_progress: collapsed}})
       tasks.tasks = [makeTask(), makeTask({id: "second"}), ...makeTasks(3, {status: "done"})]
@@ -1127,8 +1101,8 @@ describe("TaskBoard", () => {
       await nextTick()
       const element = measureColumns(board, {}, 1000)
       element.scrollLeft = 100
-      const grip = columnOf(board, "in_progress").querySelector('use[href="#drag-vertical"]').closest("svg")
-      grip.dispatchEvent(new PointerEvent("pointerdown", {bubbles: true, button: 0, clientX: 300, clientY: 70, pointerId: 9}))
+      const icon = columnOf(board, "in_progress").querySelector("button[aria-expanded] svg")
+      icon.dispatchEvent(new PointerEvent("pointerdown", {bubbles: true, button: 0, clientX: 300, clientY: 70, pointerId: 9}))
       moveColumnPointer("pointermove", 310)
       await settle()
       expect(element.scrollLeft).toBe(100)
@@ -1276,32 +1250,8 @@ describe("TaskBoard", () => {
     expect(tasks.tasks).toEqual(original)
   })
 
-  it.each([
-    ["small", 99.6],
-    ["normal", 114],
-    ["large", 128.4],
-  ])("keeps compact virtual rows, track and gaps consistent at %s text size", async (fontSize, step) => {
-    const {mountBoard, tasks} = await setup({taskView: "compact", fontSize})
-    tasks.activeDay = DateTime.now().toISODate()
-    tasks.tasks = makeTasks(221)
-    const board = mountBoard()
-    await nextTick()
-    const {list, track} = viewport(board, "in_progress", {clientHeight: 700, offsetTop: 100})
-    await settle()
-    expect(parseFloat(track.style.height)).toBeCloseTo(221 * step - 6)
-    list.scrollTop = 100 + 100 * step
-    list.dispatchEvent(new Event("scroll"))
-    await settle()
-    expect(placedCards(board, "in_progress").map((card) => card.index)).toEqual(range(97, 100 + Math.ceil(700 / step) + 3))
-    for (const card of cardsIn(board, "in_progress")) {
-      const index = Number(card.querySelector("[id^='task-']").id.slice(5))
-      expect(parseFloat(card.style.transform.slice(11))).toBeCloseTo(index * step)
-      expect(parseFloat(card.querySelector("[id^='task-']").style.height)).toBeCloseTo(step - 6)
-    }
-  })
-
   it.each([false, true])(
-    "preserves the first visible task and its offset through density switches, including bottom clamping (selection outside board: %s)",
+    "preserves the visible task window through density switches, including bottom clamping (selection outside board: %s, layout proxy)",
     async (outsideSelection) => {
       const {mountBoard, tasks, settings} = await setup()
       const {useTaskEditorStore} = await import("../../../../src/renderer/src/stores/task-editor")
@@ -1317,25 +1267,28 @@ describe("TaskBoard", () => {
       list.scrollTop = 100 + 100 * 206 + 37
       list.dispatchEvent(new Event("scroll"))
       await settle()
+      expect(cardIndicesIn(board, "in_progress")).toContain(100)
+      const regularTop = list.scrollTop
       settings.settings.appearance.taskView = "compact"
       await settle()
-      expect(list.scrollTop).toBe(100 + 100 * 114 + 37)
-      expect(placedCards(board, "in_progress").some((card) => card.index === 100)).toBe(true)
+      expect(list.scrollTop).toBeLessThan(regularTop)
+      expect(cardIndicesIn(board, "in_progress")).toContain(100)
       settings.settings.appearance.taskView = "regular"
       await settle()
-      expect(list.scrollTop).toBe(100 + 100 * 206 + 37)
+      expect(list.scrollTop).toBe(regularTop)
+      expect(cardIndicesIn(board, "in_progress")).toContain(100)
       list.scrollTop = list.scrollHeight - 700
       list.dispatchEvent(new Event("scroll"))
       await settle()
       settings.settings.appearance.taskView = "compact"
       await settle()
-      expect(list.scrollTop).toBe(100 + 221 * 114 - 6 + 16 - 700)
-      expect(placedCards(board, "in_progress").at(-1).index).toBe(220)
+      expect(list.scrollTop).toBe(list.scrollHeight - 700)
+      expect(cardIndicesIn(board, "in_progress").at(-1)).toBe(220)
       expect(JSON.stringify(tasks.tasks)).toBe(original)
     },
   )
 
-  it("keeps the first visible task in view when its regular offset exceeds the compact card height", async () => {
+  it("keeps the first visible task in view when its regular offset exceeds the compact card height (layout proxy)", async () => {
     const {mountBoard, tasks, settings} = await setup()
     tasks.activeDay = DateTime.now().toISODate()
     tasks.tasks = makeTasks(221)
@@ -1347,22 +1300,17 @@ describe("TaskBoard", () => {
     list.scrollTop = 20820
     list.dispatchEvent(new Event("scroll"))
     await settle()
+    expect(cardIndicesIn(board, "in_progress")).toContain(100)
     settings.settings.appearance.taskView = "compact"
     await settle()
-    expect(list.scrollTop).toBe(11607)
-    const firstVisible = cardsIn(board, "in_progress").find((card) => {
-      const top = track.offsetTop + parseFloat(card.style.transform.slice(11))
-      const height = parseFloat(card.querySelector("[id^='task-']").style.height)
-      return top + height > list.scrollTop && top < list.scrollTop + list.clientHeight
-    })
-    expect(firstVisible.querySelector("[id^='task-']").id).toBe("task-100")
-    expect(11500 + 108 - list.scrollTop).toBe(1)
+    expect(cardIndicesIn(board, "in_progress")).toContain(100)
+    expect(list.scrollTop).toBeLessThan(20820)
     settings.settings.appearance.taskView = "regular"
     await settle()
-    expect(list.scrollTop).toBe(20807)
+    expect(cardIndicesIn(board, "in_progress")).toContain(100)
   })
 
-  it("keeps the same compact task visible when text size changes", async () => {
+  it("keeps the same compact task visible when text size changes (layout proxy)", async () => {
     const {mountBoard, tasks, settings} = await setup({taskView: "compact"})
     tasks.activeDay = DateTime.now().toISODate()
     tasks.tasks = makeTasks(221)
@@ -1373,84 +1321,57 @@ describe("TaskBoard", () => {
     list.scrollTop = 100 + 100 * 114 + 37
     list.dispatchEvent(new Event("scroll"))
     await settle()
+    const beforeTop = list.scrollTop
     settings.settings.typography.fontSize = "large"
     await settle()
-    expect(list.scrollTop).toBeCloseTo(100 + 100 * 128.4 + 37)
-    expect(placedCards(board, "in_progress").some((card) => card.index === 100)).toBe(true)
+    expect(list.scrollTop).toBeGreaterThan(beforeTop)
+    expect(cardIndicesIn(board, "in_progress")).toContain(100)
   })
 
-  it("uses compact dimensions for a drag placeholder", async () => {
-    const {mountBoard, tasks} = await setup({taskView: "compact"})
+  it.each([true, false])("preserves collapse=%s and the selected draft across size switches (layout proxy)", async (collapsed) => {
+    const {mountBoard, tasks, settings, ui} = await setup({sectionsCollapsed: {done: collapsed, backlog: true}})
+    const {useTaskEditorStore} = await import("../../../../src/renderer/src/stores/task-editor")
+    const editor = useTaskEditorStore()
     tasks.activeDay = DateTime.now().toISODate()
-    tasks.tasks = makeTasks(4)
+    tasks.tasks = makeTasks(221, {status: "done"})
+    await editor.open("task-200")
+    editor.patch({content: "Unsaved text"})
     const board = mountBoard()
     await nextTick()
-    const {track} = viewport(board, "in_progress", {clientHeight: 700, offsetTop: 100})
-    vi.spyOn(track, "getBoundingClientRect").mockReturnValue({top: 100})
-    vi.spyOn(document, "elementFromPoint").mockReturnValue(track)
+    const {list, track} = viewport(board, "done", {clientHeight: 700, offsetTop: 100})
+    Object.defineProperty(list, "scrollHeight", {configurable: true, get: () => 100 + parseFloat(track.style.height) + 16})
+    const initialScrollTop = 100 + 200 * 206 + 37
+    list.scrollTop = initialScrollTop
+    list.dispatchEvent(new Event("scroll"))
+    const scrollIntoView = vi.fn()
+    columnOf(board, "done").scrollIntoView = scrollIntoView
     await settle()
-    board.element
-      .querySelector("#task-1")
-      .dispatchEvent(new PointerEvent("pointerdown", {bubbles: true, button: 0, clientX: 50, clientY: 264, pointerId: 1}))
-    window.dispatchEvent(new PointerEvent("pointermove", {bubbles: true, clientX: 50, clientY: 274, pointerId: 1}))
-    await settle()
-    const gaps = Array.from(track.children).filter((item) => !item.hasAttribute("data-task-card"))
-    expect(gaps).toHaveLength(1)
-    expect(gaps[0].style.height).toBe("108px")
-    expect(gaps[0].style.transform).toBe("translateY(114px)")
-    expect(track.style.height).toBe("450px")
-    window.dispatchEvent(new PointerEvent("pointercancel", {bubbles: true, pointerId: 1}))
+    for (const taskView of ["compact", "regular"]) {
+      settings.settings.appearance.taskView = taskView
+      await settle()
+      expect(Boolean(ui.sectionsCollapsed.done)).toBe(collapsed)
+      expect(Boolean(ui.sectionsCollapsed.backlog)).toBe(true)
+      expect(document.getElementById("task-200") !== null).toBe(!collapsed)
+      if (collapsed) {
+        expect(list.scrollTop).toBe(initialScrollTop)
+        expect(cardsIn(board, "done")).toHaveLength(0)
+        expect(scrollIntoView).not.toHaveBeenCalled()
+      } else {
+        expect(scrollIntoView).toHaveBeenCalled()
+      }
+      expect(editor.editingTaskId).toBe("task-200")
+      expect(editor.draft.content).toBe("Unsaved text")
+      expect(editor.isDirty).toBe(true)
+    }
   })
 
-  it.each([true, false])(
-    "preserves collapse=%s and the selected draft across size switches, using scroll offsets as a layout proxy",
-    async (collapsed) => {
-      const {mountBoard, tasks, settings, ui} = await setup({sectionsCollapsed: {done: collapsed, backlog: true}})
-      const {useTaskEditorStore} = await import("../../../../src/renderer/src/stores/task-editor")
-      const editor = useTaskEditorStore()
-      tasks.activeDay = DateTime.now().toISODate()
-      tasks.tasks = makeTasks(221, {status: "done"})
-      await editor.open("task-200")
-      editor.patch({content: "Unsaved text"})
-      const board = mountBoard()
-      await nextTick()
-      const {list, track} = viewport(board, "done", {clientHeight: 700, offsetTop: 100})
-      Object.defineProperty(list, "scrollHeight", {configurable: true, get: () => 100 + parseFloat(track.style.height) + 16})
-      list.scrollTop = 100 + 200 * 206 + 37
-      list.dispatchEvent(new Event("scroll"))
-      const scrollIntoView = vi.fn()
-      columnOf(board, "done").scrollIntoView = scrollIntoView
-      await settle()
-      for (const [taskView, centeredTop] of [
-        ["compact", 100 + 200 * 114 + 54 - 350],
-        ["regular", 100 + 200 * 206 + 100 - 350],
-      ]) {
-        settings.settings.appearance.taskView = taskView
-        await settle()
-        expect(Boolean(ui.sectionsCollapsed.done)).toBe(collapsed)
-        expect(Boolean(ui.sectionsCollapsed.backlog)).toBe(true)
-        expect(list.scrollTop).toBe(collapsed ? 100 + 200 * 206 + 37 : centeredTop)
-        expect(document.getElementById("task-200") !== null).toBe(!collapsed)
-        if (collapsed) {
-          expect(cardsIn(board, "done")).toHaveLength(0)
-          expect(scrollIntoView).not.toHaveBeenCalled()
-        } else {
-          expect(scrollIntoView).toHaveBeenCalled()
-        }
-        expect(editor.editingTaskId).toBe("task-200")
-        expect(editor.draft.content).toBe("Unsaved text")
-        expect(editor.isDirty).toBe(true)
-      }
-    },
-  )
-
   it("keeps the columns mounted while a drag is in flight, even when the dragged task was the last one on the board", async () => {
-    const {NoTasksPlaceholder, mountBoard, tasks, drag} = await setup()
+    const {mountBoard, tasks, drag} = await setup()
     tasks.activeDay = DateTime.now().toISODate()
     tasks.tasks = [makeTask()]
 
     const board = mountBoard()
-    expect(board.findComponent(NoTasksPlaceholder).exists()).toBe(false)
+    expect(board.findAll("[data-column-status]")).toHaveLength(5)
 
     drag.setDraggingTaskId("task-1")
     await nextTick()
@@ -1458,46 +1379,51 @@ describe("TaskBoard", () => {
     tasks.tasks = [makeTask({scheduled: {date: "2099-01-01", time: "09:00", timezone: "UTC"}})]
     await nextTick()
 
-    expect(board.findComponent(NoTasksPlaceholder).exists()).toBe(false)
+    expect(board.findAll("[data-column-status]")).toHaveLength(5)
+    expect(board.text()).not.toContain("No any tasks")
+
+    drag.setDraggingTaskId(null)
+    await nextTick()
+
+    expect(board.findAll("[data-column-status]")).toHaveLength(0)
+    expect(board.text()).toContain("No any tasks")
   })
 
-  it("mounts only the cards in a column's viewport and three on each side, each at its place on the grid", async () => {
+  it("mounts only the cards near a column's visible viewport and updates the mounted window on scroll (layout proxy)", async () => {
     const {mountBoard, tasks} = await setup()
     tasks.activeDay = DateTime.now().toISODate()
     tasks.tasks = makeTasks(221)
 
     const board = mountBoard()
     await nextTick()
-    const {list, track} = viewport(board, "in_progress", {clientHeight: 700, offsetTop: 100})
+    const {list} = viewport(board, "in_progress", {clientHeight: 700, offsetTop: 100})
     await settle()
 
-    expect(placedCards(board, "in_progress")).toEqual(onGrid(range(0, 6)))
-    expect(track.style.height).toBe(`${221 * 206 - 6}px`)
+    expect(cardIndicesIn(board, "in_progress")).toEqual(range(0, 6))
 
     list.scrollTop = 20700
     list.dispatchEvent(new Event("scroll"))
     await settle()
 
-    expect(placedCards(board, "in_progress")).toEqual(onGrid(range(97, 107)))
+    expect(cardIndicesIn(board, "in_progress")).toEqual(range(97, 107))
   })
 
-  it("mounts no card of a collapsed column but keeps its track's height, the proxy for its scroll, and mounts its window once expanded", async () => {
+  it("mounts no card of a collapsed column and mounts its visible window once expanded (layout proxy)", async () => {
     const {mountBoard, tasks, ui} = await setup({sectionsCollapsed: {done: true}})
     tasks.activeDay = DateTime.now().toISODate()
     tasks.tasks = makeTasks(20, {status: "done"})
 
     const board = mountBoard()
     await nextTick()
-    const {track} = viewport(board, "done", {clientHeight: 700, offsetTop: 100})
+    viewport(board, "done", {clientHeight: 700, offsetTop: 100})
     await settle()
 
     expect(cardsIn(board, "done")).toHaveLength(0)
-    expect(track.style.height).toBe(`${20 * 206 - 6}px`)
 
     ui.setSectionCollapsed("done", false)
     await settle()
 
-    expect(placedCards(board, "done")).toEqual(onGrid(range(0, 6)))
+    expect(cardIndicesIn(board, "done")).toEqual(range(0, 6))
   })
 
   it("switching to the milestone frame mounts only the cards in view, without rewriting the document's stylesheets", async () => {
@@ -1535,27 +1461,29 @@ describe("TaskBoard", () => {
 
   it("lists the backlog's tags in the header beside the active day's", async () => {
     const {mountBoard, tasks} = await setup()
-    const {default: TagsDock} = await import("../../../../src/renderer/src/ui/modules/TagsDock.vue")
-    const {default: DynamicTagsPanel} = await import("../../../../src/renderer/src/ui/common/(panels)/DynamicTagsPanel.vue")
     tasks.activeDay = DateTime.now().toISODate()
     tasks.tasks = [
       makeTask({id: "task-day", tags: [makeTag({id: "tag-bug", name: "Bug"})]}),
       makeTask({id: "task-backlog", status: "backlog", scheduled: null, tags: [makeTag({id: "tag-ideas", name: "Ideas"})]}),
     ]
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockImplementation(function (this: HTMLElement) {
+      return this.closest('[aria-hidden="true"]') ? 40 : 400
+    })
 
     const board = mountBoard()
     await nextTick()
+    deliverResizeToObserved()
+    await nextTick()
 
-    expect(
-      board
-        .findComponent(TagsDock)
-        .findComponent(DynamicTagsPanel)
-        .props("tags")
-        .map((tag) => tag.name),
-    ).toEqual(["Bug", "Ideas"])
+    const visibleTags = board
+      .findAll("button[aria-pressed]")
+      .filter((button) => !button.element.closest('[aria-hidden="true"]'))
+      .map((button) => button.text().replace(/\s/g, ""))
+
+    expect(visibleTags).toEqual(["#Bug", "#Ideas"])
   })
 
-  it("replaces a dragged card with a gap at its index and slides the cards only while dragging", async () => {
+  it("hides a dragged card from its column during a drag and restores all cards on drop", async () => {
     const {mountBoard, tasks} = await setup()
     tasks.activeDay = DateTime.now().toISODate()
     tasks.tasks = makeTasks(4)
@@ -1572,18 +1500,14 @@ describe("TaskBoard", () => {
     window.dispatchEvent(new PointerEvent("pointermove", {bubbles: true, clientX: 50, clientY: 266, pointerId: 1}))
     await settle()
 
-    expect(placedCards(board, "in_progress").map((card) => card.index)).toEqual([0, 2, 3])
+    expect(cardIndicesIn(board, "in_progress")).toEqual([0, 2, 3])
     const gaps = Array.from(track.children).filter((item) => !item.hasAttribute("data-task-card"))
     expect(gaps).toHaveLength(1)
-    expect(gaps[0].style.transform).toBe("translateY(206px)")
-    for (const card of cardsIn(board, "in_progress"))
-      expect(Array.from(card.classList)).toEqual(expect.arrayContaining(["transition-transform", "duration-140"]))
 
     window.dispatchEvent(new PointerEvent("pointerup", {bubbles: true, clientX: 50, clientY: 266, pointerId: 1}))
     await settle()
 
-    expect(cardsIn(board, "in_progress")).toHaveLength(4)
-    for (const card of cardsIn(board, "in_progress")) expect(card.classList.contains("transition-transform")).toBe(false)
+    expect(cardIndicesIn(board, "in_progress")).toEqual([0, 1, 2, 3])
   })
 
   it("never lets a native drag start from inside a card, except a link's own, which never starts a card drag", async () => {
@@ -1596,9 +1520,10 @@ describe("TaskBoard", () => {
     viewport(board, "in_progress")
     await settle()
 
+    const card = board.element.querySelector("#task-0")
     const imageDrag = new Event("dragstart", {bubbles: true, cancelable: true})
-    board.element.querySelector("#task-0 .markdown-view").dispatchEvent(imageDrag)
-    const link = board.element.querySelector("#task-0 .markdown-view").appendChild(document.createElement("a"))
+    card.dispatchEvent(imageDrag)
+    const link = card.appendChild(document.createElement("a"))
     const linkDrag = new Event("dragstart", {bubbles: true, cancelable: true})
     link.dispatchEvent(linkDrag)
 

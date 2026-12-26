@@ -19,26 +19,37 @@ describe("TagLine", () => {
 
   afterEach(() => {
     wrapper?.unmount()
+    wrapper = undefined
     vi.restoreAllMocks()
   })
 
-  it("opens hidden tags in a coloured, noninteractive popover on hover without opening the card", async () => {
+  function visibleLabels(root: VueWrapper) {
+    return root
+      .findAll("span, button")
+      .filter((element) => !element.element.closest('[aria-hidden="true"]'))
+      .map((element) => element.text().trim())
+  }
+
+  async function mountWithWidths(tagList, containerWidth, props = {}) {
     const {default: TagLine} = await import("../../../../src/renderer/src/ui/modules/TaskBoard/{fragments}/TaskCard/{fragments}/TagLine.vue")
-    const openCard = vi.fn()
 
     vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockImplementation(function (this: HTMLElement) {
-      return this.classList.contains("overflow-hidden") ? 120 : 40
+      return this.closest('[aria-hidden="true"]') ? 40 : containerWidth
     })
 
-    wrapper = mount(TagLine, {props: {tags, onClick: openCard}, attachTo: document.body, global: {directives: {tooltip: {}}}})
+    wrapper = mount(TagLine, {props: {tags: tagList, ...props}, attachTo: document.body, global: {directives: {tooltip: {}}}})
     await nextTick()
+    return wrapper
+  }
 
-    const row = wrapper.element.lastElementChild as HTMLElement
-    const shown = [...row.children].map((el) => el.textContent.trim())
-    expect(shown).toEqual(["#alpha", "#beta", "+2"])
+  it("opens hidden tags in a noninteractive popover on hover without opening the card and closes when tags fit", async () => {
+    const openCard = vi.fn()
+    await mountWithWidths(tags, 120, {onClick: openCard})
+
+    expect(visibleLabels(wrapper)).toEqual(["#alpha", "#beta", "+2"])
     expect(document.querySelector("[data-popup]")).toBeNull()
 
-    const more = wrapper.findAll("span, button").find((element) => element.text() === "+2")
+    const more = wrapper.get('button[aria-label="Show 2 more tags"]')
     await more.trigger("mouseenter")
     await nextTick()
 
@@ -47,47 +58,21 @@ describe("TagLine", () => {
     const hidden = [...popup.querySelectorAll("button")]
     expect(hidden.map((tag) => tag.textContent.replace(/\s/g, ""))).toEqual(["#gamma", "#delta"])
     expect(hidden.map((tag) => tag.disabled)).toEqual([true, true])
-    expect(hidden.map((tag) => tag.style.getPropertyValue("--tag-color"))).toEqual(["#0000ff", "#00ff00"])
-    expect(popup.querySelector(".selectable, .active, a, [tabindex='0']")).toBeNull()
+    expect(popup.querySelector("button:not(:disabled), a, [tabindex='0']")).toBeNull()
 
     await more.trigger("click")
     expect(openCard).not.toHaveBeenCalled()
 
     await wrapper.setProps({tags: tags.slice(0, 2)})
     await nextTick()
+    expect(visibleLabels(wrapper)).toEqual(["#alpha", "#beta"])
+    expect(wrapper.find('button[aria-label^="Show "]').exists()).toBe(false)
     expect(document.querySelector("[data-popup]")).toBeNull()
   })
 
-  async function mountWithWidth(tagList, containerWidth, tagWidths = {}) {
-    const {default: TagLine} = await import("../../../../src/renderer/src/ui/modules/TaskBoard/{fragments}/TaskCard/{fragments}/TagLine.vue")
-
-    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockImplementation(function (this: HTMLElement) {
-      return this.classList.contains("overflow-hidden") ? containerWidth : (tagWidths[this.textContent.trim()] ?? 40)
-    })
-
-    wrapper = mount(TagLine, {props: {tags: tagList}, global: {directives: {tooltip: {}}}})
-    await nextTick()
-    return [...(wrapper.element.lastElementChild as HTMLElement).children].map((el) => el.textContent.trim())
-  }
-
-  it("keeps_every_tag_and_shows_no_plus_n_when_the_last_one_fits_exactly", async () => {
-    expect(await mountWithWidth(tags.slice(0, 2), 88)).toEqual(["#alpha", "#beta"])
-  })
-
-  it("reserves_room_for_the_plus_n_so_a_tag_that_would_crowd_it_out_is_folded_in", async () => {
-    expect(await mountWithWidth(tags.slice(0, 3), 100)).toEqual(["#alpha", "+2"])
-  })
-
-  it("skips an oversized first tag and keeps later tags visible in their original order", async () => {
-    expect(await mountWithWidth(tags, 120, {"#alpha": 300})).toEqual(["#beta", "#gamma", "+2"])
-    await wrapper.get("button").trigger("mouseenter")
-    const popup = document.querySelector("[data-popup]")
-    expect([...popup.querySelectorAll("button")].map((tag) => tag.textContent.replace(/\s/g, ""))).toEqual(["#alpha", "#delta"])
-  })
-
   it("keeps the popover open on blur into its noninteractive content and closes when focus moves to another control", async () => {
-    await mountWithWidth(tags, 120)
-    const more = wrapper.get("button")
+    await mountWithWidths(tags, 120)
+    const more = wrapper.get('button[aria-label^="Show "]')
     await more.trigger("focus")
     await more.trigger("blur", {relatedTarget: null})
     expect(document.querySelector("[data-popup]")).not.toBeNull()

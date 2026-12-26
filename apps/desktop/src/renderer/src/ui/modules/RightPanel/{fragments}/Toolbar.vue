@@ -70,8 +70,22 @@ async function onDelete() {
 
     <div class="flex shrink-0 items-center gap-0.5">
       <template v-if="isEditing">
-        <BaseButton variant="ghost" :icon="isIdCopied ? 'check' : 'copy-id'" size="sm" tooltip="Copy Task ID" @click="copyTaskId" />
-        <BaseButton variant="ghost" :icon="isTaskCopied ? 'check' : 'copy'" size="sm" tooltip="Copy Task" @click="copyTask" />
+        <BaseButton
+          variant="ghost"
+          :icon="isIdCopied ? 'check' : 'copy-id'"
+          size="sm"
+          tooltip="Copy Task ID"
+          :aria-label="isIdCopied ? 'Task ID copied' : 'Copy Task ID'"
+          @click="copyTaskId"
+        />
+        <BaseButton
+          variant="ghost"
+          :icon="isTaskCopied ? 'check' : 'copy'"
+          size="sm"
+          tooltip="Copy Task"
+          :aria-label="isTaskCopied ? 'Task copied' : 'Copy Task'"
+          @click="copyTask"
+        />
 
         <ConfirmPopup
           title="Delete task?"

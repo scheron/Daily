@@ -1,21 +1,8 @@
 <script setup lang="ts">
-import {computed, toRef, useTemplateRef} from "vue"
-
-import {boardColumnForStatus, NO_PROJECT_ID, sortTags} from "@daily/protocol"
-import {toDateLabel} from "@daily/std"
+import {computed, useTemplateRef} from "vue"
 
 import {useBoardCardGeometry} from "@/composables/useBoardCardGeometry"
 import {TASK_COLUMNS} from "@/constants/ui"
-import {useBranchesStore} from "@/stores/branches"
-import {useFilterStore} from "@/stores/filter"
-import {useMilestonesStore} from "@/stores/milestones"
-import {useProjectScopeStore} from "@/stores/project-scope"
-import {useSettingsStore} from "@/stores/settings"
-import {useSubtasksStore} from "@/stores/subtasks"
-import {useTagsStore} from "@/stores/tags"
-import {useTaskCommentsStore} from "@/stores/task-comments"
-import {useTaskEditorStore} from "@/stores/task-editor"
-import {useTaskRelationsStore} from "@/stores/task-relations"
 import {useTasksStore} from "@/stores/tasks"
 import BaseContextMenu from "@/ui/base/BaseContextMenu"
 import BaseIcon from "@/ui/base/BaseIcon.vue"
@@ -29,126 +16,46 @@ import TaskLinkCombobox from "@/ui/common/(comboboxes)/TaskLinkCombobox.vue"
 import PriorityIcon from "@/ui/common/(icons)/PriorityIcon.vue"
 import MarkdownContent from "@/ui/common/(misc)/MarkdownContent.vue"
 import EstimationPicker from "@/ui/common/(pickers)/EstimationPicker"
-import {useConfirmUnsavedModal} from "@/ui/overlays/ConfirmUnsavedModal"
-import {toShortDurationLabel} from "@/utils/date/toShortDurationLabel"
 import {cn} from "@/utils/ui/tailwindcss"
-import {toTaskTitle} from "@shared/utils/tasks/toTaskTitle"
-import {useTaskModel} from "./composables/useTaskModel"
+import {useTaskCard} from "./composables/useTaskCard"
 import CardCrumb from "./{fragments}/CardCrumb.vue"
 import DeleteMenuItem from "./{fragments}/DeleteMenuItem.vue"
-import RelationChip from "./{fragments}/RelationChip.vue"
+import RelationChip from "./{fragments}/RelationChip"
 import SubtaskChip from "./{fragments}/SubtaskChip.vue"
 import TagLine from "./{fragments}/TagLine.vue"
 
-import type {BaseContextMenuItem, BaseContextMenuSelectEvent} from "@/ui/base/BaseContextMenu"
-import type {Branch, Tag, Task, TaskRelationSets} from "@daily/protocol"
+import type {BaseContextMenuSelectEvent} from "@/ui/base/BaseContextMenu"
+import type {Branch, Task, TaskRelationSets} from "@daily/protocol"
 
 const props = defineProps<{task: Task}>()
 
 const tasksStore = useTasksStore()
-const tagsStore = useTagsStore()
-const taskEditorStore = useTaskEditorStore()
-const taskRelationsStore = useTaskRelationsStore()
-const taskCommentsStore = useTaskCommentsStore()
-const subtasksStore = useSubtasksStore()
-const milestonesStore = useMilestonesStore()
-const filterStore = useFilterStore()
-const branchesStore = useBranchesStore()
-const projectScopeStore = useProjectScopeStore()
-const settingsStore = useSettingsStore()
 
 const contextMenuRef = useTemplateRef<InstanceType<typeof BaseContextMenu>>("contextMenu")
 
-const title = computed(() => toTaskTitle(props.task.content) || "Untitled task")
-const tags = computed<Tag[]>(() => sortTags(props.task.tags.map((t) => tagsStore.tagsMap.get(t.id)).filter(Boolean) as Tag[]))
-
-const milestone = computed(() => (props.task.milestoneId ? (milestonesStore.milestonesMap.get(props.task.milestoneId) ?? null) : null))
-const estimateLabel = computed(() => toShortDurationLabel(props.task.estimatedTime))
-const spentLabel = computed(() => toShortDurationLabel(props.task.spentTime))
-const hasRelation = computed(() => taskRelationsStore.chipByTaskId.has(props.task.id))
-const commentCount = computed(() => taskCommentsStore.commentCountOf(props.task.id))
-const subtaskCount = computed(() => subtasksStore.countOf(props.task.id))
-const project = computed(() => branchesStore.branchesMap.get(props.task.branchId))
-const projectName = computed(() => (projectScopeStore.isMultiProjectMode && props.task.branchId !== NO_PROJECT_ID ? (project.value?.name ?? "") : ""))
-
-const footerDayLabel = computed(() => {
-  if (filterStore.frame !== "milestone" || !props.task.scheduled) return ""
-  return toDateLabel(props.task.scheduled.date, {short: true})
-})
-
-const hasTime = computed(() => Boolean(estimateLabel.value) || Boolean(spentLabel.value))
-const hasMetrics = computed(
-  () => hasRelation.value || Boolean(footerDayLabel.value) || hasTime.value || commentCount.value > 0 || !!subtaskCount.value,
-)
-const hasPriority = computed(() => props.task.priority !== "none")
-const hasFooter = computed(() => tags.value.length > 0 || hasMetrics.value || hasPriority.value)
-
-const currentRelations = computed<TaskRelationSets>(() => {
-  const related = taskRelationsStore.relatedTasksByTaskId.get(props.task.id)
-  return {
-    blockedBy: (related?.blockedBy ?? []).map((task) => task.id),
-    blocks: (related?.blocks ?? []).map((task) => task.id),
-  }
-})
-const boardMode = computed(() => settingsStore.settings?.appearance?.boardMode ?? "normal")
-const statusOptions = computed(() => TASK_COLUMNS.filter((option) => boardColumnForStatus(option.status, boardMode.value) === option.status))
-const activeStatus = computed(() => boardColumnForStatus(props.task.status, boardMode.value))
-
-const {canMoveUp, canMoveDown, canMoveToTop, canMoveToBottom, ...taskModel} = useTaskModel(toRef(props, "task"))
-
-const menuItems = computed<BaseContextMenuItem[]>(() => {
-  return [
-    {value: "status", label: "Status", icon: "circle-pulse", children: true},
-    {value: "tags", label: "Tags", icon: "tags", children: true},
-    {value: "reschedule", label: "Reschedule", icon: "calendar", children: true},
-    ...(props.task.status === "ready_for_agent" && props.task.scheduled
-      ? [{value: "clear-date", label: "Clear date", icon: "calendar" as const}]
-      : []),
-    {separator: true},
-    {value: "branch", label: "Project", icon: "project", children: true},
-    {value: "milestone", label: "Milestone", icon: "milestone", children: true},
-    {value: "priority", label: "Priority", icon: "priority-high", children: true},
-    {separator: true},
-    {value: "time-estimate", label: "Time estimate", icon: "stopwatch", children: true},
-    {
-      value: "time-spent",
-      label: "Time spent",
-      icon: "check-check",
-      children: true,
-    },
-    {separator: true},
-    {value: "blocks", label: "Blocks", icon: "ban", children: true},
-    {value: "blocked-by", label: "Blocked by", icon: "alert-triangle", children: true},
-    {separator: true},
-    {
-      value: "move",
-      label: "Move",
-      icon: "move",
-      children: [
-        {value: "move-top", label: "Move to Top", icon: "chevrons-up", disabled: !canMoveToTop.value},
-        {value: "move-up", label: "Move Up", icon: "chevron-up", disabled: !canMoveUp.value},
-        {value: "move-down", label: "Move Down", icon: "chevron-down", disabled: !canMoveDown.value},
-        {value: "move-bottom", label: "Move to Bottom", icon: "chevrons-down", disabled: !canMoveToBottom.value},
-      ],
-    },
-    {separator: true},
-    {
-      value: "copy",
-      label: "Copy",
-      icon: "copy",
-      children: [
-        {value: "copy-id", label: "Copy Task ID", icon: "copy-id"},
-        {value: "copy-task", label: "Copy Task", icon: "copy"},
-      ],
-    },
-    {value: "duplicate", label: "Duplicate Task", icon: "duplicate"},
-    {separator: true},
-    {value: "delete", label: "Delete", icon: "trash", class: "text-error hover:bg-error/10", classIcon: "text-error", classLabel: "text-error"},
-  ]
-})
-
 const {isCompact, cardHeight} = useBoardCardGeometry()
-const {open: confirmLeaveIfDirty} = useConfirmUnsavedModal()
+const {
+  title,
+  tags,
+  milestone,
+  timePair,
+  commentCount,
+  commentLabel,
+  subtaskCount,
+  project,
+  projectName,
+  footerDayLabel,
+  hasMetrics,
+  hasPriority,
+  hasFooter,
+  currentRelations,
+  statusOptions,
+  activeStatus,
+  menuItems,
+  taskModel,
+  openCard,
+  selectMenuAction,
+} = useTaskCard(() => props.task)
 
 const cardClass = computed(() =>
   cn(
@@ -158,7 +65,7 @@ const cardClass = computed(() =>
   ),
 )
 const priorityClass = computed(() => cn("size-4 shrink-0", {"ml-auto": !hasMetrics.value}))
-const spentClass = computed(() => cn("text-base-content/55", {"text-base-content": Boolean(spentLabel.value)}))
+const spentClass = computed(() => cn("text-base-content/55", {"text-base-content": Boolean(timePair.value?.hasSpent)}))
 const contentClass = computed(() =>
   cn("relative min-h-0 flex-1 overflow-hidden transition-opacity duration-200", {
     "board-card-text": !isCompact.value,
@@ -166,23 +73,8 @@ const contentClass = computed(() =>
   }),
 )
 
-async function onCardClick() {
-  if (taskEditorStore.editingTaskId === props.task.id) return
-
-  const proceed = await confirmLeaveIfDirty()
-  if (!proceed) return
-  taskEditorStore.open(props.task.id)
-}
-
 function onSelect(event: BaseContextMenuSelectEvent) {
-  if (event.item.value === "move-top") taskModel.moveToTop()
-  if (event.item.value === "move-up") taskModel.moveUp()
-  if (event.item.value === "move-down") taskModel.moveDown()
-  if (event.item.value === "move-bottom") taskModel.moveToBottom()
-  if (event.item.value === "clear-date") tasksStore.updateTask(props.task.id, {scheduled: null})
-  if (event.item.value === "duplicate") taskModel.duplicateTask()
-  if (event.item.value === "copy-id") taskModel.copyTaskIdToClipboard()
-  if (event.item.value === "copy-task") taskModel.copyTaskToClipboard()
+  void selectMenuAction(event.item.value)
 }
 
 async function onDeleteFromMenu() {
@@ -204,7 +96,7 @@ async function onLinkTask(side: keyof TaskRelationSets, taskId: Task["id"]) {
 
 <template>
   <BaseContextMenu ref="contextMenu" :items="menuItems" @select="onSelect">
-    <div :id="task.id" :class="cardClass" :style="{height: `${cardHeight}px`}" @click.stop="onCardClick">
+    <div :id="task.id" :class="cardClass" :style="{height: `${cardHeight}px`}" @click.stop="openCard">
       <div class="board-card-inner relative z-10 flex h-full w-full flex-col gap-2 px-4 pb-3 pt-3.5">
         <CardCrumb v-if="projectName || milestone" :project-name="projectName" :project="project" :milestone="milestone" />
 
@@ -230,15 +122,19 @@ async function onLinkTask(side: keyof TaskRelationSets, taskId: Task["id"]) {
               <BaseIcon name="calendar" class="text-base-content/40 size-3.5" />
               <span class="truncate">{{ footerDayLabel }}</span>
             </div>
-            <div v-if="hasTime" class="text-base-content/75 inline-flex shrink-0 items-center gap-1 whitespace-nowrap">
+            <div v-if="timePair" class="text-base-content/75 inline-flex shrink-0 items-center gap-1 whitespace-nowrap">
               <BaseIcon name="stopwatch" class="text-accent size-3.5" />
               <span>
-                <span :class="spentClass">{{ spentLabel || "–" }}</span>
-                <span class="text-base-content/55"> / {{ estimateLabel || "–" }}</span>
+                <span :class="spentClass">{{ timePair.spent }}</span>
+                <span class="text-base-content/55"> / {{ timePair.estimate }}</span>
               </span>
             </div>
             <SubtaskChip v-if="subtaskCount" :count="subtaskCount" />
-            <div v-if="commentCount" class="text-base-content/75 inline-flex shrink-0 items-center gap-1 whitespace-nowrap">
+            <div
+              v-if="commentCount"
+              :aria-label="commentLabel"
+              class="text-base-content/75 inline-flex shrink-0 items-center gap-1 whitespace-nowrap"
+            >
               <BaseIcon name="message" class="text-base-content/40 size-3.5" />
               <span>{{ commentCount }}</span>
             </div>

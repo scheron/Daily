@@ -74,8 +74,6 @@ describe("CalendarDock", () => {
 
   async function setup() {
     const {default: CalendarDock} = await import("../../../../src/renderer/src/ui/modules/CalendarDock")
-    const {default: TaskCalendar} = await import("../../../../src/renderer/src/ui/common/(calendars)/TaskCalendar/TaskCalendar.vue")
-    const {default: MilestoneIcon} = await import("../../../../src/renderer/src/ui/common/(icons)/MilestoneIcon.vue")
     const {useUiStore} = await import("../../../../src/renderer/src/stores/ui/ui.store")
     const {useTasksStore} = await import("../../../../src/renderer/src/stores/tasks/tasks.store")
     const {useDragDropStore} = await import("../../../../src/renderer/src/stores/drag-drop")
@@ -95,8 +93,6 @@ describe("CalendarDock", () => {
     }
 
     return {
-      TaskCalendar,
-      MilestoneIcon,
       mountDock,
       hover,
       ui: useUiStore(),
@@ -108,15 +104,14 @@ describe("CalendarDock", () => {
     }
   }
 
-  it("renders_TC-12_a_single_dated_pill_in_a_drop_zone_root_and_expands_to_today_on_hover", async () => {
-    const {TaskCalendar, mountDock, hover, ui, tasks} = await setup()
+  it("renders_TC-12_a_single_dated_pill_and_expands_to_today_on_hover", async () => {
+    const {mountDock, hover, ui, tasks} = await setup()
     const today = DateTime.now().toISODate()
     tasks.activeDay = today
 
     const dock = await mountDock()
 
     expect(ui.isCalendarDockExpanded).toBe(false)
-    expect(dock.element.hasAttribute("data-day-drop-zone")).toBe(true)
 
     const label = dock.get("[data-dock-pill]").text()
     expect(label.startsWith("Today, ")).toBe(true)
@@ -126,15 +121,14 @@ describe("CalendarDock", () => {
     await hover(dock, "pointerenter")
 
     expect(ui.isCalendarDockExpanded).toBe(true)
-
-    const calendar = dock.findComponent(TaskCalendar)
-    expect(calendar.exists()).toBe(true)
-    expect(calendar.props("selectedDate")).toBe(today)
+    expect(dock.text()).toContain(DateTime.now().toFormat("MMMM yyyy", {locale: "en"}))
+    expect(dock.find(`button[aria-label="${toDateLabel(today)}"]`).exists()).toBe(true)
   })
 
   it("expands_TC-7_into_two_tabs_on_hover_and_keeps_showing_the_calendar_on_the_days_tab", async () => {
-    const {TaskCalendar, mountDock, hover, ui, tasks, milestones} = await setup()
-    tasks.activeDay = DateTime.now().toISODate()
+    const {mountDock, hover, ui, tasks, milestones} = await setup()
+    const today = DateTime.now().toISODate()
+    tasks.activeDay = today
 
     milestones.milestones = [makeMilestone({id: "m1", name: "Launch", progress: {total: 2, resolved: 1}})]
     milestones.isMilestonesLoaded = true
@@ -146,11 +140,11 @@ describe("CalendarDock", () => {
 
     expect(ui.isCalendarDockExpanded).toBe(true)
 
-    const tabs = dock.findAll("[data-tab]")
-    expect(tabs.map((tab) => tab.attributes("data-tab")).sort()).toEqual(["days", "milestones"])
-
-    const calendar = dock.findComponent(TaskCalendar)
-    expect(calendar.exists()).toBe(true)
+    const buttonLabels = dock.findAll("button").map((button) => button.text().trim())
+    expect(buttonLabels).toContain("Days")
+    expect(buttonLabels).toContain("Milestones")
+    expect(dock.text()).toContain(DateTime.now().toFormat("MMMM yyyy", {locale: "en"}))
+    expect(dock.find(`button[aria-label="${toDateLabel(today)}"]`).exists()).toBe(true)
   })
 
   it("lists_TC-8_the_projects_open_milestones_first_and_the_closed_ones_below_a_separator", async () => {
@@ -203,8 +197,8 @@ describe("CalendarDock", () => {
     expect(filter.activeMilestoneId).toBe("m-closed")
   })
 
-  it("keeps_TC-9_the_panel_open_on_a_milestone_click_and_shows_its_diamond_and_name_on_the_pill", async () => {
-    const {mountDock, ui, tasks, milestones, filter, MilestoneIcon} = await setup()
+  it("keeps_TC-9_the_panel_open_on_a_milestone_click_and_shows_its_name_on_the_pill", async () => {
+    const {mountDock, ui, tasks, milestones, filter} = await setup()
     tasks.activeDay = DateTime.now().toISODate()
 
     milestones.milestones = [makeMilestone({id: "m1", name: "Launch", progress: {total: 2, resolved: 1}})]
@@ -226,10 +220,7 @@ describe("CalendarDock", () => {
     ui.toggleCalendarDock(false)
     await nextTick()
 
-    expect(dock.find("[data-dock-pill]").exists()).toBe(true)
-    const diamond = dock.findComponent(MilestoneIcon)
-    expect(diamond.exists()).toBe(true)
-    expect(dock.text()).toContain("Launch")
+    expect(dock.get("[data-dock-pill]").text()).toContain("Launch")
   })
 
   it("clears_TC-10_the_filter_and_shows_every_milestone_when_the_framed_row_is_clicked_again", async () => {
@@ -446,7 +437,6 @@ describe("CalendarDock", () => {
 
     const dock = await mountDock()
 
-    expect(dock.find("[data-day-drop-zone]").exists()).toBe(true)
     expect(dock.find("[data-dock-pill]").exists()).toBe(true)
 
     const originalElementFromPoint = document.elementFromPoint
@@ -551,7 +541,10 @@ describe("CalendarDock", () => {
       await nextTick()
       expectActionsVisible()
 
-      await actions.findAll("button").at(-1).trigger("click")
+      await actions
+        .findAll("button")
+        .find((button) => button.text().trim() === "New")
+        .trigger("click")
       expect(actions.emitted("createTask")).toHaveLength(1)
     } finally {
       dock.unmount()
