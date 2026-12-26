@@ -5,8 +5,8 @@ import {storeToRefs} from "pinia"
 import {toISODate} from "@daily/std"
 
 import {useTaskEditorStore} from "@/stores/task-editor"
-import {useTaskHistory} from "../{fragments}/History/composables/useTaskHistory"
-import {useTaskComments} from "./useTaskComments"
+import {useTaskComments} from "../../../composables/useTaskComments"
+import {useTaskHistory} from "./useTaskHistory"
 
 import type {TaskComment, TaskEvent} from "@daily/protocol"
 
@@ -16,7 +16,6 @@ export function useTaskActivity() {
   const {editingTaskId, isNew} = storeToRefs(useTaskEditorStore())
   const isOnlyComments = ref(false)
   const isNewestFirst = ref(true)
-  const collapsedDays = ref(new Set<string>())
 
   const {comments, removeComment} = useTaskComments()
   const {events} = useTaskHistory()
@@ -45,15 +44,10 @@ export function useTaskActivity() {
     return [...groups].map(([day, entries]) => ({day, entries}))
   })
 
-  function toggleDay(day: string) {
-    if (!collapsedDays.value.delete(day)) collapsedDays.value.add(day)
-  }
-
   watch([editingTaskId, isNew], () => {
-    collapsedDays.value.clear()
     isOnlyComments.value = false
     isNewestFirst.value = true
   })
 
-  return {isOnlyComments, isNewestFirst, collapsedDays, today, days, toggleDay, removeComment}
+  return {isOnlyComments, isNewestFirst, today, days, removeComment}
 }

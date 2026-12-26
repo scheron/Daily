@@ -1,9 +1,9 @@
 import {NO_PROJECT_ID} from "@daily/protocol"
 
 import {TASK_COLUMNS} from "@/constants/ui"
-import {toActivityDateLabel} from "@/ui/modules/RightPanel/utils/toActivityDateLabel"
 import {getPriorityLevel} from "@/utils/priority/getPriorityLevel"
 import {getProjectName} from "@/utils/projects/getProjectName"
+import {toActivityDateLabel} from "../../../utils/toActivityDateLabel"
 
 import type {IconName} from "@/types/icons"
 import type {Branch, TaskEvent, TaskEventType, TaskPriority, TaskStatus} from "@daily/protocol"

@@ -21,8 +21,6 @@ export function useTaskHistory() {
   const updatedAt = computed(() => task.value?.updatedAt ?? null)
   const signature = computed(() => (task.value ? `${task.value.id}:${updatedAt.value}` : null))
 
-  const isEmpty = computed(() => events.value.length === 0)
-
   async function revalidate(): Promise<void> {
     const currentRequest = ++request
     const id = task.value?.id
@@ -42,5 +40,5 @@ export function useTaskHistory() {
   const {off} = storageChangesStore.onStorageDataChanged(revalidate)
   onScopeDispose(off)
 
-  return {task, events, isEmpty}
+  return {events}
 }

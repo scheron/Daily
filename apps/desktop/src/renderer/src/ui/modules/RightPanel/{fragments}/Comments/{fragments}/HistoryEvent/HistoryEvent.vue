@@ -7,7 +7,7 @@ import AgentIcon from "@/ui/common/(icons)/AgentIcon.vue"
 import ProjectIcon from "@/ui/common/(icons)/ProjectIcon.vue"
 import {cn} from "@/utils/ui/tailwindcss"
 import {formatHistoryEvent} from "./utils/formatHistoryEvent"
-import ActivityStamp from "../../../ActivityStamp.vue"
+import ActivityStamp from "../ActivityStamp.vue"
 
 import type {TaskEvent} from "@daily/protocol"
 
@@ -31,7 +31,7 @@ const markerClass = computed(() =>
 </script>
 
 <template>
-  <div class="history-row relative grid grid-cols-[2rem_20px_minmax(0,1fr)] items-start gap-1.5 py-1" tabindex="0">
+  <div class="history-row relative" tabindex="0">
     <ActivityStamp :at="event.createdAt">
       <div :class="markerClass" v-bind="markerAttrs">
         <BaseIcon v-if="event.kind === 'agent'" name="logo" class="size-3.5" />

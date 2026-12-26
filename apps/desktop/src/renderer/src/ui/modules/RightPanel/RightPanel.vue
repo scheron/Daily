@@ -7,7 +7,6 @@ import {watchFocusTrap} from "@/composables/watchFocusTrap"
 import {useTaskEditorStore} from "@/stores/task-editor"
 import {useEditorShortcuts} from "./composables/useEditorShortcuts"
 import {openedSubtaskId} from "./composables/useSubtaskEditorOpen"
-import {useTaskActivity} from "./composables/useTaskActivity"
 import {useTaskEditor} from "./composables/useTaskEditor"
 import {animatePanel} from "./utils/animatePanel"
 import {getTaskTitle} from "./utils/getTaskTitle"
@@ -35,7 +34,6 @@ const panelStyle = computed(() => ({width: `${props.width}px`}))
 const surfaceStyle = computed(() => ({width: `${props.width - 8}px`}))
 
 const {isOpen, activeTask, isNew, editingTaskId, localContent} = useTaskEditor()
-const activity = useTaskActivity()
 
 const toolbarTitle = computed(() => (isFirstLineOut.value ? getTaskTitle(localContent.value) : ""))
 
@@ -98,14 +96,12 @@ watch(isOpen, async (open) => {
 
             <CommentView v-else-if="nestedTarget?.kind === 'comment'" :key="nestedTarget.id" :comment-id="nestedTarget.id" />
 
-            <Comments v-else-if="nestedTarget?.kind === 'activity'" :activity="activity" full />
-
             <div v-show="!nestedTarget" ref="scroller" class="min-h-0 flex-1 overflow-y-auto">
               <div class="flex min-h-full flex-col">
                 <Details :task="activeTask" />
                 <Editor />
                 <Subtasks />
-                <Comments :activity="activity" />
+                <Comments />
               </div>
             </div>
 

@@ -5,7 +5,7 @@ defineProps<{at: string}>()
 </script>
 
 <template>
-  <div class="activity-stamp contents">
+  <div class="activity-stamp">
     <time :datetime="at" :aria-label="toLocaleDateTime(at)" class="text-base-content/50 whitespace-nowrap text-[10px] tabular-nums leading-5">
       {{ toTime(at) }}
     </time>

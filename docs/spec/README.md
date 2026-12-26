@@ -1,6 +1,6 @@
 # Product Specification
 
-- [activity](activity.md) (5 rules) — Comments and history events shown together in task details.
+- [activity](activity.md) (4 rules) — Comments and history events shown together in task details.
 - [agent-connection](agent-connection.md) (3 rules) — How an MCP client gets access to a Daily server: client identification, registration and approval on a Mac.
 - [assistant](assistant.md) (1 rule) — Conversations with the built-in Daily Assistant.
 - [markdown-editor](markdown-editor.md) (2 rules) — Formatting Markdown in Daily's rich text editors.
