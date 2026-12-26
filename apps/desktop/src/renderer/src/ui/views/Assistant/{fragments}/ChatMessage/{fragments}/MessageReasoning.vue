@@ -1,55 +1,22 @@
 <script setup lang="ts">
-import {computed, onMounted, onUnmounted, ref, watch} from "vue"
+import {computed} from "vue"
 
 import BaseButton from "@/ui/base/BaseButton"
 import BaseIcon from "@/ui/base/BaseIcon.vue"
 import WaveText from "@/ui/common/(misc)/WaveText.vue"
 import {cn} from "@/utils/ui/tailwindcss"
+import {useMessageReasoning} from "../composables/useMessageReasoning"
 import ChatMarkdown from "./ChatMarkdown"
 
 const props = defineProps<{text: string; durationMs?: number; streaming?: boolean; collapsed?: boolean}>()
 
-let timer: ReturnType<typeof setInterval> | null = null
-const startedAt = Date.now()
-
-const isOpen = ref(Boolean(props.streaming) && !props.collapsed)
-const liveSeconds = ref(0)
+const {isOpen, liveSeconds, durationSeconds} = useMessageReasoning({
+  streaming: () => props.streaming,
+  collapsed: () => props.collapsed,
+  durationMs: () => props.durationMs,
+})
 
 const chevronClass = computed(() => cn("size-3 transition-transform", {"rotate-90": isOpen.value}))
-
-function startTimer() {
-  if (timer) return
-  timer = setInterval(() => {
-    liveSeconds.value = Math.floor((Date.now() - startedAt) / 1000)
-  }, 1000)
-}
-function stopTimer() {
-  if (timer) {
-    clearInterval(timer)
-    timer = null
-  }
-}
-
-watch(
-  () => props.streaming,
-  (s, prev) => {
-    if (s) startTimer()
-    else stopTimer()
-    if (prev === true && s === false) isOpen.value = false
-  },
-)
-
-watch(
-  () => props.collapsed,
-  (c) => {
-    if (c) isOpen.value = false
-  },
-)
-
-onMounted(() => {
-  if (props.streaming) startTimer()
-})
-onUnmounted(stopTimer)
 </script>
 
 <template>
@@ -59,7 +26,7 @@ onUnmounted(stopTimer)
       <WaveText v-if="streaming" text="Thinking" />
       <span v-else>Thinking</span>
       <span v-if="streaming" class="text-base-content/40">· {{ liveSeconds }}s</span>
-      <span v-else-if="durationMs" class="text-base-content/40">· {{ Math.round(durationMs / 1000) }}s</span>
+      <span v-else-if="durationSeconds !== null" class="text-base-content/40">· {{ durationSeconds }}s</span>
     </BaseButton>
     <ChatMarkdown v-if="isOpen" :text="text" class="text-base-content/50 mt-1 max-h-64 overflow-auto text-xs" />
   </div>

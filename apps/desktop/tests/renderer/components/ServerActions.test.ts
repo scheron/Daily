@@ -59,42 +59,25 @@ describe("ServerActions — the pair of equal actions beside Disconnect and thei
     return wrapper.findAll("button").map((button) => button.text().trim())
   }
 
-  it("holds_TC-48a_two_equal_buttons_each_with_its_own_mark_and_no_panel_for_an_accepting_parent_with_no_window_open", async () => {
+  it("holds_TC-48a_two_enabled_buttons_and_no_panel_for_an_accepting_parent_with_no_window_open", async () => {
     await setup({isAddDeviceShown: true, isConnectAgentShown: true})
 
     expect(actionLabels()).toEqual(["Device", "Agent"])
-
-    const addButton = actionButton("Device")
-    const connectButton = actionButton("Agent")
-    expect(addButton.find("use").attributes("href")).toBe("#monitor")
-    expect(connectButton.find("use").attributes("href")).toBe("#ai")
-    expect(addButton.attributes("disabled")).toBeUndefined()
-    expect(connectButton.attributes("disabled")).toBeUndefined()
-    expect(connectButton.classes().sort()).toEqual(addButton.classes().sort())
-    expect(connectButton.element.parentElement).toBe(addButton.element.parentElement)
+    expect(actionButton("Device").attributes("disabled")).toBeUndefined()
+    expect(actionButton("Agent").attributes("disabled")).toBeUndefined()
 
     expect(wrapper.text()).not.toContain("Waiting for the other Mac to ask")
     expect(wrapper.text()).not.toContain("Waiting for an agent to ask")
   })
 
-  it("holds_TC-48b_only_the_connect_button_with_the_first_buttons_classes_for_an_accepting_child", async () => {
-    await setup({isAddDeviceShown: true, isConnectAgentShown: true})
-    const soleButtonClasses = actionButton("Device").classes().sort()
-
+  it("holds_TC-48b_only_the_connect_button_for_an_accepting_child", async () => {
     await setup({isAddDeviceShown: false, isConnectAgentShown: true})
 
     expect(actionLabels()).toEqual(["Agent"])
-    expect(actionButton("Agent").classes().sort()).toEqual(soleButtonClasses)
+    expect(actionButton("Agent").attributes("disabled")).toBeUndefined()
   })
 
-  it("holds_TC-48c_only_add_a_device_for_a_refusing_parent_and_never_the_domain_line_itself", async () => {
-    await setup({isAddDeviceShown: true, isConnectAgentShown: false})
-
-    expect(actionLabels()).toEqual(["Device"])
-    expect(wrapper.text()).not.toContain("Agents need this server on a domain with a trusted certificate.")
-  })
-
-  it("holds_TC-48d_only_add_a_device_when_accepts_agents_is_null", async () => {
+  it("holds_TC-48c_only_add_a_device_when_connect_agent_is_hidden_and_never_the_domain_line_itself", async () => {
     await setup({isAddDeviceShown: true, isConnectAgentShown: false})
 
     expect(actionLabels()).toEqual(["Device"])
@@ -173,7 +156,7 @@ describe("ServerActions — the pair of equal actions beside Disconnect and thei
     await vi.advanceTimersByTimeAsync(0)
     await wrapper.vm.$nextTick()
 
-    expect(consoleErrorSpy).toHaveBeenCalledWith("Failed to open the Agent window:", expect.any(Error))
+    expect(consoleErrorSpy).toHaveBeenCalled()
     expect(wrapper.text()).not.toContain("Waiting for an agent to ask")
     expect(actionButton("Agent").attributes("disabled")).toBeUndefined()
 

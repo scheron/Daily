@@ -87,8 +87,8 @@ function getStatusClasses(entry: RequestLogEntry) {
 
         <p v-if="!lines.length" class="text-base-content/65 px-4 py-8 text-center text-[13px]">No requests logged yet.</p>
 
-        <div v-else class="max-h-72 cursor-text select-text space-y-1 overflow-y-auto px-3 py-2.5 font-mono text-xs leading-normal">
-          <div v-for="(line, index) in lines" :key="index" class="whitespace-pre-wrap break-words">
+        <ul v-else role="log" class="max-h-72 cursor-text select-text space-y-1 overflow-y-auto px-3 py-2.5 font-mono text-xs leading-normal">
+          <li v-for="(line, index) in lines" :key="index" class="whitespace-pre-wrap break-words">
             <span class="text-base-content/55">{{ `${line.time} ` }}</span>
             <span :class="getLevelClasses(line.entry)">{{ `${line.level} ` }}</span>
             <span class="text-base-content/55">{{ `${line.source} ` }}</span>
@@ -96,8 +96,8 @@ function getStatusClasses(entry: RequestLogEntry) {
             <span :class="getStatusClasses(line.entry)">{{ `${line.status} ` }}</span>
             <span class="text-base-content/55">{{ line.duration }}</span>
             <span v-if="line.tail">{{ ` ${line.tail}` }}</span>
-          </div>
-        </div>
+          </li>
+        </ul>
       </template>
     </div>
   </div>

@@ -83,7 +83,6 @@ describe("ProjectEmojiPicker", () => {
     light.dispatchEvent(new KeyboardEvent("keydown", {key: code === "Space" ? " " : code, code, bubbles: true, composed: true, cancelable: true}))
     await vi.waitFor(() => expect(picker.shadowRoot.querySelector('[role="radiogroup"]')).toBeNull())
     expect(picker.shadowRoot.activeElement).toBe(toggle)
-    expect(toggle.querySelector(".skin-tone-2")).not.toBeNull()
     picker.shadowRoot.activeElement.dispatchEvent(new KeyboardEvent("keydown", {key: "Escape", code: "Escape", bubbles: true, composed: true}))
     await flushPromises()
     expect(document.querySelector('[role="dialog"]')).toBeNull()

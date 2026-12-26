@@ -74,7 +74,7 @@ describe("ApproveAgentModal", () => {
   it("emits_TC-11_close_once_when_the_modals_own_close_is_used_and_nothing_else", async () => {
     const wrapper = mountApproval()
 
-    await wrapper.find(".backdrop-blur-xs").trigger("click")
+    await wrapper.get("[data-modal-backdrop]").trigger("click")
 
     expect(wrapper.emitted("close")).toHaveLength(1)
     expect(wrapper.emitted("approve")).toBeUndefined()

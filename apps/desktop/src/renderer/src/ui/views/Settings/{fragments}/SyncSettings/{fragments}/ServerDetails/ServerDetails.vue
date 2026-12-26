@@ -7,7 +7,7 @@ import AddDeviceRow from "./{fragments}/AddDeviceRow.vue"
 import ConnectAgentRow from "./{fragments}/ConnectAgentRow"
 import DeviceTable from "./{fragments}/DeviceTable.vue"
 import ServerActions from "./{fragments}/ServerActions.vue"
-import ServerHero from "./{fragments}/ServerHero.vue"
+import ServerHero from "./{fragments}/ServerHero"
 import ServerLogs from "./{fragments}/ServerLogs"
 import ThisMacTable from "./{fragments}/ThisMacTable.vue"
 

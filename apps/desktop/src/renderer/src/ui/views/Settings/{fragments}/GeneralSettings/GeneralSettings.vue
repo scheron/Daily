@@ -66,7 +66,7 @@ const isMenuBarVisible = useSettingValue("menuBar.isVisible", true)
       </SettingRow>
 
       <SettingRow title="Board View" description="Group tasks into five columns or show all seven statuses for agents">
-        <BaseSegmented v-model="boardMode" :options="boardModeOptions" />
+        <BaseSegmented v-model="boardMode" aria-label="Board View" :options="boardModeOptions" />
       </SettingRow>
 
       <SettingRow title="Show icon in menu bar" description="Keep the Daily icon in the menu bar to open Daily or Settings">

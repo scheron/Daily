@@ -1,18 +1,15 @@
 <script setup lang="ts">
-import {computed, ref} from "vue"
-import {storeToRefs} from "pinia"
+import {computed} from "vue"
 
 import {SYNC_PROTOCOL_VERSION} from "@daily/protocol"
 
-import {useStorageStore} from "@/stores/storage"
-import {useSyncServerStore} from "@/stores/sync-server"
 import BaseButton from "@/ui/base/BaseButton"
 import BaseIcon from "@/ui/base/BaseIcon.vue"
 import {cn} from "@/utils/ui/tailwindcss"
+import {useServerHero} from "./composables/useServerHero"
 
 import type {ServerBindingView} from "@daily/protocol"
-
-type PillTone = "ok" | "idle" | "warn" | "error"
+import type {PillTone} from "./types"
 
 const pillClass = "inline-flex items-center gap-1.5 rounded-full px-2 py-1 text-[11px] leading-none font-medium"
 const pillToneClasses: Record<PillTone, string> = {
@@ -24,69 +21,25 @@ const pillToneClasses: Record<PillTone, string> = {
 
 const props = defineProps<{binding: ServerBindingView}>()
 
-const storageStore = useStorageStore()
-const syncServerStore = useSyncServerStore()
-
-const {status, serverSyncError} = storeToRefs(storageStore)
-
-const isDisconnecting = ref(false)
-const isRetrying = ref(false)
-
-const statusTone = computed<PillTone>(() => {
-  if (syncServerStore.isRevoked) return "error"
-  if (!syncServerStore.isReachable) return "warn"
-  if (status.value === "error") return "error"
-  return status.value === "inactive" ? "idle" : "ok"
-})
-
-const statusLabel = computed(() => {
-  if (syncServerStore.isRevoked) return "Access revoked"
-  if (!syncServerStore.isReachable) return "Reconnecting…"
-  if (status.value === "error") return "Sync error"
-  return "Connected"
-})
-
-const isStatusBusy = computed(() => status.value === "syncing" || !syncServerStore.isReachable)
-
-const roleLabel = computed(() => {
-  if (props.binding.role === "parent") return "This Mac owns it"
-  if (props.binding.role === "child" && props.binding.approvedBy) return `Approved by ${props.binding.approvedBy}`
-  return null
-})
-
-const mismatchMessage = computed(() => {
-  const mismatch = syncServerStore.mismatch
-  if (!mismatch) return null
-
-  if (mismatch.serverProtocol < mismatch.appProtocol) {
-    return `This Mac speaks sync protocol ${mismatch.appProtocol}, but the server still speaks protocol ${mismatch.serverProtocol}. Run "daily-server upgrade" on the server to bring it up to date — edits made here stay on this Mac and go up once the two sides agree.`
-  }
-
-  return `The server has moved to sync protocol ${mismatch.serverProtocol}, but this Mac still speaks protocol ${mismatch.appProtocol}. Update Daily on this Mac to sync again — edits made here stay on this Mac and go up once the two sides agree.`
-})
+const {
+  status,
+  serverSyncError,
+  isRevoked,
+  isReachable,
+  mismatch,
+  isDisconnecting,
+  isRetrying,
+  statusTone,
+  statusLabel,
+  isStatusBusy,
+  roleLabel,
+  mismatchMessage,
+  onRetry,
+  onDisconnect,
+} = useServerHero(() => props.binding)
 
 const statusPillClass = computed(() => cn(pillClass, pillToneClasses[statusTone.value]))
-const protocolPillClass = computed(() => cn(pillClass, [syncServerStore.mismatch ? pillToneClasses.warn : pillToneClasses.idle]))
-
-async function onRetry() {
-  isRetrying.value = true
-  try {
-    await syncServerStore.retry()
-  } catch (error) {
-    console.error("Failed to retry the Daily Sync Server:", error)
-  } finally {
-    isRetrying.value = false
-  }
-}
-
-async function onDisconnect() {
-  isDisconnecting.value = true
-  try {
-    await syncServerStore.disconnect()
-  } finally {
-    isDisconnecting.value = false
-  }
-}
+const protocolPillClass = computed(() => cn(pillClass, [mismatch.value ? pillToneClasses.warn : pillToneClasses.idle]))
 </script>
 
 <template>
@@ -131,12 +84,12 @@ async function onDisconnect() {
       {{ mismatchMessage }}
     </div>
 
-    <div v-if="syncServerStore.isRevoked" class="text-error bg-error/10 flex items-center gap-1.5 rounded-md px-2 py-1 text-xs">
+    <div v-if="isRevoked" class="text-error bg-error/10 flex items-center gap-1.5 rounded-md px-2 py-1 text-xs">
       <BaseIcon name="alert-circle" class="size-3.5 shrink-0" />
       This Mac's access to the server was revoked. Disconnect and reconnect to sync again.
     </div>
 
-    <div v-else-if="!syncServerStore.isReachable" class="text-warning bg-warning/10 flex items-center gap-1.5 rounded-md px-2 py-1 text-xs">
+    <div v-else-if="!isReachable" class="text-warning bg-warning/10 flex items-center gap-1.5 rounded-md px-2 py-1 text-xs">
       <BaseIcon name="alert-triangle" class="size-3.5 shrink-0" />
       <span class="min-w-0 flex-1">The server is not answering. Daily keeps trying on its own.</span>
       <BaseButton variant="warning-ghost" size="xs" icon="refresh" :loading="isRetrying" @click="onRetry">Try again</BaseButton>

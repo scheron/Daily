@@ -1,89 +1,20 @@
 <script setup lang="ts">
-import {computed, ref, watch} from "vue"
-import {useIntervalFn} from "@vueuse/core"
+import {computed} from "vue"
 
 import {toLocaleDateTime} from "@daily/std"
 
-import {useSyncServerStore} from "@/stores/sync-server"
 import BaseButton from "@/ui/base/BaseButton"
 import BaseIcon from "@/ui/base/BaseIcon.vue"
 import AgentIcon from "@/ui/common/(icons)/AgentIcon.vue"
 import {cn} from "@/utils/ui/tailwindcss"
-import {useWindowCountdown} from "../../composables/useWindowCountdown"
+import {useConnectAgentRow} from "./composables/useConnectAgentRow"
 import CopyField from "./{fragments}/CopyField.vue"
 
-import type {IconName} from "@/types/icons"
+const {openAgentId, expiresAt, isWaiting, agents, countdownLabel, isWarning, onToggle, onCancel} = useConnectAgentRow()
 
-const syncServerStore = useSyncServerStore()
-
-const openAgentId = ref<string | null>("claude-code")
-
-const expiresAt = computed(() => (syncServerStore.agentWindow?.isThisMac ? syncServerStore.agentWindow.expiresAt : null))
-
-const isWaiting = computed(() => expiresAt.value !== null)
-
-const agentAddress = computed(() => syncServerStore.agentWindow?.agentAddress ?? "")
-
-const agents = computed(() => toAgents(agentAddress.value))
-
-const {countdownLabel, countdownClass, isExpired} = useWindowCountdown(expiresAt, syncServerStore.listAgents)
-
-const isPolling = computed(() => isWaiting.value && !isExpired.value)
-
-const {pause, resume} = useIntervalFn(syncServerStore.listAgents, 3_000, {immediate: false})
-
-function toAgents(mcpUrl: string): {id: string; name: string; steps: {text: string; copy?: string; mark?: IconName; textAfter?: string}[]}[] {
-  return [
-    {
-      id: "claude-code",
-      name: "Claude Code",
-      steps: [
-        {text: "Run in the terminal", copy: `claude mcp add --transport http daily ${mcpUrl}`},
-        {text: "Then, inside Claude Code", copy: "/mcp"},
-        {text: "Pick daily, then Authenticate"},
-      ],
-    },
-    {
-      id: "claude",
-      name: "Claude",
-      steps: [
-        {text: "In Claude: Customize → Connectors →", mark: "plus", textAfter: "→ Add custom connector"},
-        {text: "Paste this as the remote MCP server URL", copy: mcpUrl},
-        {text: "Press Add, then Connect, and sign in"},
-      ],
-    },
-    {
-      id: "chatgpt",
-      name: "ChatGPT",
-      steps: [
-        {text: "In ChatGPT: Settings → Apps & Connectors → Advanced settings → turn on Developer mode"},
-        {text: "Back in Apps & Connectors, press Create and paste this as the MCP server URL", copy: mcpUrl},
-        {text: "Press Create, and sign in"},
-      ],
-    },
-    {
-      id: "codex",
-      name: "Codex",
-      steps: [
-        {text: "Run in the terminal", copy: `codex mcp add daily --url ${mcpUrl}`},
-        {text: "Then sign in", copy: "codex mcp login daily"},
-        {text: "Approve in the browser"},
-      ],
-    },
-  ]
-}
-
-function onToggle(agentId: string) {
-  openAgentId.value = openAgentId.value === agentId ? null : agentId
-}
-
-async function onCancel() {
-  try {
-    await syncServerStore.closeAgentWindow()
-  } catch (error) {
-    console.error("Failed to close the Agent window:", error)
-  }
-}
+const countdownClass = computed(() =>
+  cn("flex items-center gap-1.5 text-[13px] tabular-nums", [isWarning.value ? "text-warning" : "text-base-content/50"]),
+)
 
 function getItemClasses(index: number) {
   return cn({"border-base-300 border-t": index > 0})
@@ -102,8 +33,6 @@ function getChevronClasses(isOpen: boolean) {
 function getStepTextClasses(hasField: boolean) {
   return cn("text-[13px] leading-snug", [hasField ? "mb-1.5" : "text-base-content/70"])
 }
-
-watch(isPolling, (value) => (value ? resume() : pause()), {immediate: true})
 </script>
 
 <template>

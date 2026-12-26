@@ -1,9 +1,8 @@
 <script setup lang="ts">
-import {computed, nextTick, ref, useTemplateRef} from "vue"
+import {nextTick, useTemplateRef} from "vue"
 
 import {NO_PROJECT_ID} from "@daily/protocol"
 
-import {toasts} from "@/composables/useToasts"
 import {useBranchesStore} from "@/stores/branches"
 import BaseButton from "@/ui/base/BaseButton"
 import BaseInput from "@/ui/base/BaseInput.vue"
@@ -11,6 +10,7 @@ import ProjectIcon from "@/ui/common/(icons)/ProjectIcon.vue"
 import ConfirmPopup from "@/ui/overlays/ConfirmPopup.vue"
 import {getProjectName} from "@/utils/projects/getProjectName"
 import {cn} from "@/utils/ui/tailwindcss"
+import {useProjectsForm} from "./composables/useProjectsForm"
 import ProjectEmojiPicker from "./{fragments}/ProjectEmojiPicker.vue"
 
 import type {Branch} from "@daily/protocol"
@@ -22,14 +22,22 @@ const branchesStore = useBranchesStore()
 
 const createInputRef = useTemplateRef<{focus: () => void}>("createInput")
 
-const editor = ref<{type: "create"} | {type: "edit"; id: Branch["id"]} | null>(null)
-const newProjectName = ref("")
-const newProjectEmoji = ref<string | null>(null)
-const editingName = ref("")
-const editingEmoji = ref<string | null>(null)
-
-const isCreating = computed(() => editor.value?.type === "create")
-const editingId = computed(() => (editor.value?.type === "edit" ? editor.value.id : null))
+const {
+  editor,
+  newProjectName,
+  newProjectEmoji,
+  editingName,
+  editingEmoji,
+  isCreating,
+  editingId,
+  startCreate,
+  cancelCreate,
+  startEdit,
+  cancelEdit,
+  createProject,
+  renameProject,
+  deleteProject,
+} = useProjectsForm()
 
 function isSelected(branch: Branch): boolean {
   return props.selectedId === branch.id
@@ -39,79 +47,9 @@ function isActive(branch: Branch): boolean {
   return branchesStore.activeBranchId === branch.id
 }
 
-function startCreate() {
-  cancelEdit()
-  editor.value = {type: "create"}
-  newProjectName.value = ""
-  newProjectEmoji.value = null
+function onStartCreate() {
+  startCreate()
   nextTick(() => createInputRef.value?.focus())
-}
-
-function cancelCreate() {
-  editor.value = null
-  newProjectName.value = ""
-  newProjectEmoji.value = null
-}
-
-function startEdit(branch: Branch) {
-  if (branch.id === NO_PROJECT_ID) return
-  cancelCreate()
-  editor.value = {type: "edit", id: branch.id}
-  editingName.value = branch.name
-  editingEmoji.value = branch.emoji ?? null
-}
-
-function cancelEdit() {
-  editor.value = null
-  editingName.value = ""
-  editingEmoji.value = null
-}
-
-async function createProject() {
-  const name = newProjectName.value.trim()
-  if (!name) return
-
-  const created = await branchesStore.createBranch(name, newProjectEmoji.value)
-  if (!created) {
-    toasts.error("Failed to create project")
-    return
-  }
-
-  cancelCreate()
-  toasts.success("Project created")
-}
-
-async function renameProject(id: Branch["id"]) {
-  const name = editingName.value.trim()
-  if (!name) return
-  if (id === NO_PROJECT_ID) {
-    toasts.error("No project cannot be renamed")
-    return
-  }
-
-  const updated = await branchesStore.updateBranchName(id, name, editingEmoji.value)
-  if (!updated) {
-    toasts.error("Failed to update project")
-    return
-  }
-
-  cancelEdit()
-  toasts.success("Project updated")
-}
-
-async function deleteProject(branch: Branch) {
-  if (branch.id === NO_PROJECT_ID) {
-    toasts.error("No project cannot be deleted")
-    return
-  }
-
-  const deleted = await branchesStore.deleteBranch(branch.id)
-  if (!deleted) {
-    toasts.error("Failed to delete project")
-    return
-  }
-
-  toasts.success("Project deleted")
 }
 
 function getProjectIconClasses(isBranchActive: boolean, isBranchSelected: boolean) {
@@ -129,7 +67,7 @@ function getProjectNameClasses(isBranchActive: boolean) {
 
 <template>
   <div class="flex flex-wrap items-center gap-2">
-    <BaseButton v-if="!editor" variant="dashed" icon="plus" size="sm" class="shrink-0 whitespace-nowrap" @click="startCreate">
+    <BaseButton v-if="!editor" variant="dashed" icon="plus" size="sm" class="shrink-0 whitespace-nowrap" @click="onStartCreate">
       New project
     </BaseButton>
 

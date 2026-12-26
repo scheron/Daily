@@ -1,13 +1,11 @@
 import {computed, onBeforeUnmount, ref, toValue, watch} from "vue"
 
-import {cn} from "@/utils/ui/tailwindcss"
-
 import type {ComputedRef, MaybeRefOrGetter} from "vue"
 
 export function useWindowCountdown(
   expiresAt: MaybeRefOrGetter<string | null>,
   onExpired: () => Promise<void>,
-): {countdownLabel: ComputedRef<string>; countdownClass: ComputedRef<string>; isExpired: ComputedRef<boolean>} {
+): {countdownLabel: ComputedRef<string>; isWarning: ComputedRef<boolean>; isExpired: ComputedRef<boolean>} {
   let tickTimer: ReturnType<typeof setInterval> | null = null
 
   const now = ref(Date.now())
@@ -24,9 +22,7 @@ export function useWindowCountdown(
     return `${minutes}:${String(seconds).padStart(2, "0")}`
   })
 
-  const countdownClass = computed(() =>
-    cn("flex items-center gap-1.5 text-[13px] tabular-nums", remainingMs.value <= 60_000 ? "text-warning" : "text-base-content/50"),
-  )
+  const isWarning = computed(() => remainingMs.value <= 60_000)
 
   const isExpired = computed(() => toValue(expiresAt) !== null && remainingMs.value === 0)
 
@@ -61,5 +57,5 @@ export function useWindowCountdown(
 
   onBeforeUnmount(() => stopTicking())
 
-  return {countdownLabel, countdownClass, isExpired}
+  return {countdownLabel, isWarning, isExpired}
 }

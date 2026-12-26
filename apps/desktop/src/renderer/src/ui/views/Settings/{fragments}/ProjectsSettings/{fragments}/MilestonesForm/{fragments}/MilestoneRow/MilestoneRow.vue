@@ -1,12 +1,11 @@
 <script setup lang="ts">
 import {computed, ref, watch} from "vue"
 
-import {groupTasksByDay, isMilestoneClosed, isMilestoneOverdue, milestoneCompletion} from "@daily/protocol"
+import {isMilestoneClosed, isMilestoneOverdue, milestoneCompletion} from "@daily/protocol"
 import {getToday, toDateLabel} from "@daily/std"
 
 import {toasts} from "@/composables/useToasts"
 import {useMilestonesStore} from "@/stores/milestones"
-import {useTasksStore} from "@/stores/tasks"
 import BaseButton from "@/ui/base/BaseButton"
 import BaseIcon from "@/ui/base/BaseIcon.vue"
 import BaseInput from "@/ui/base/BaseInput.vue"
@@ -16,15 +15,15 @@ import MarkdownEditor from "@/ui/common/(editors)/MarkdownEditor"
 import MilestoneIcon from "@/ui/common/(icons)/MilestoneIcon.vue"
 import ConfirmPopup from "@/ui/overlays/ConfirmPopup.vue"
 import {cn} from "@/utils/ui/tailwindcss"
+import {useMilestoneProjectDays} from "./composables/useMilestoneProjectDays"
 
 import type {MilestoneWithProgress} from "@/stores/milestones"
-import type {Day, ISODate} from "@daily/protocol"
+import type {ISODate} from "@daily/protocol"
 
 const props = defineProps<{milestone: MilestoneWithProgress; expanded: boolean}>()
 const emit = defineEmits<{toggle: []; delete: []}>()
 
 const milestonesStore = useMilestonesStore()
-const tasksStore = useTasksStore()
 
 const isEditingName = ref(false)
 const editingName = ref("")
@@ -35,10 +34,6 @@ const completion = computed(() => milestoneCompletion(props.milestone.progress))
 const closed = computed(() => isMilestoneClosed(props.milestone.progress))
 const overdue = computed(() => isMilestoneOverdue(props.milestone, props.milestone.progress, getToday()))
 const dateLabel = computed(() => (props.milestone.targetDate ? toDateLabel(props.milestone.targetDate, {short: true}) : null))
-const projectDays = computed<Day[]>(() => {
-  const dated = tasksStore.tasks.filter((task) => task.branchId === props.milestone.branchId && task.scheduled)
-  return groupTasksByDay({tasks: dated, tags: dated.flatMap((task) => task.tags)})
-})
 const percentLabel = computed(() => `${Math.round(completion.value * 100)}%`)
 
 const milestoneRowClass = computed(() =>
@@ -47,6 +42,8 @@ const milestoneRowClass = computed(() =>
 const dateLabelClass = computed(() =>
   cn("min-w-0 truncate whitespace-nowrap", {"text-base-content/35 italic": !props.milestone.targetDate, "text-error font-semibold": overdue.value}),
 )
+
+const projectDays = useMilestoneProjectDays(() => props.milestone.branchId)
 
 function startEdit() {
   isEditingName.value = true

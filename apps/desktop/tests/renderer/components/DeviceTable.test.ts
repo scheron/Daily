@@ -90,7 +90,7 @@ describe("DeviceTable — agents hang under their Mac (TC-23, TC-24)", () => {
     expect(text).toContain(toDateLabel(agentA2.connectedAt, {short: true}))
     expect(text).not.toContain("Revoked")
 
-    const agentRows = wrapper.findAll("tr").filter((row) => row.text().includes("↳"))
+    const agentRows = rows.filter((row) => ["Claude Code", "Claude", "Codex"].some((name) => row.text().includes(name)))
     expect(agentRows).toHaveLength(3)
     for (const row of agentRows) {
       expect(row.text()).not.toContain("This Mac")
@@ -109,7 +109,7 @@ describe("DeviceTable — agents hang under their Mac (TC-23, TC-24)", () => {
 
     await setup([deviceP, deviceC], [agentA1, agentA2, agentB1], {"sync-server:revoke-agent": revokeAgentMock})
 
-    const a1Row = wrapper.findAll("tr").find((row) => row.text().includes("↳") && row.text().includes("Claude Code"))
+    const a1Row = wrapper.findAll("tr").find((row) => row.text().includes("Claude Code"))
     const triggerButton = a1Row.findAll("button").find((button) => button.text().trim() === "Revoke")
     await triggerButton.trigger("click")
     await wrapper.vm.$nextTick()
@@ -128,8 +128,8 @@ describe("DeviceTable — agents hang under their Mac (TC-23, TC-24)", () => {
 
     expect(revokeAgentMock).toHaveBeenCalledWith("a1")
 
-    const remainingAgentRows = wrapper.findAll("tr").filter((row) => row.text().includes("↳"))
-    expect(remainingAgentRows).toHaveLength(2)
+    const remainingRows = wrapper.findAll("tr").slice(1)
+    expect(remainingRows).toHaveLength(4)
     expect(wrapper.text()).not.toContain("Claude Code")
     expect(wrapper.text()).toContain("Claude")
     expect(wrapper.text()).toContain("Codex")

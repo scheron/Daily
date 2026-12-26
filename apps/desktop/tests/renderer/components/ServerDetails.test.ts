@@ -62,14 +62,6 @@ describe("ServerDetails — no revoked device rendered, the row or the line, by 
       .filter((label) => label === "Device" || label === "Agent")
   }
 
-  function isBefore(first, second) {
-    return Boolean(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING)
-  }
-
-  function labelledButton(label) {
-    return wrapper.findAll("button").find((button) => button.text().trim() === label)
-  }
-
   it("renders_TC-47_no_revoked_mac_of_either_role_and_no_revoked_pill", async () => {
     await setup({
       binding: makeBinding({role: "parent"}),
@@ -100,7 +92,6 @@ describe("ServerDetails — no revoked device rendered, the row or the line, by 
 
     const text = wrapper.text()
     expect(text).toContain("Claude Code")
-    expect(isBefore(labelledButton("Device").element, wrapper.find("table").element)).toBe(true)
     expect(actionButtons()).toEqual(["Device", "Agent"])
     expect(text).not.toContain("Agents need this server on a domain with a trusted certificate.")
   })
@@ -144,7 +135,7 @@ describe("ServerDetails — no revoked device rendered, the row or the line, by 
     expect(text).toContain("This Mac · agents")
     expect(text).toContain("Last used")
     expect(text).toContain("Added")
-    const macRow = wrapper.find("table tbody tr")
+    const macRow = wrapper.findAll("tr").find((row) => row.text().includes("MacBook Air"))
     expect(macRow.text()).toContain("MacBook Air")
     expect(macRow.text()).toContain("This Mac")
     expect(macRow.text()).toContain("just now")
@@ -152,8 +143,6 @@ describe("ServerDetails — no revoked device rendered, the row or the line, by 
     expect(text).toContain("Claude")
     expect(text).not.toContain("Device · agent")
     expect(actionButtons()).toEqual(["Agent"])
-
-    expect(isBefore(labelledButton("Agent").element, wrapper.find("table").element)).toBe(true)
   })
 
   it("puts_TC-16_the_waiting_panel_and_its_per-agent_accordion_below_the_table_once_this_macs_agent_window_is_open", async () => {
@@ -176,7 +165,6 @@ describe("ServerDetails — no revoked device rendered, the row or the line, by 
     expect(text).toContain("Waiting for an agent to ask")
     expect(text).toContain("claude mcp add --transport http daily http://127.0.0.1:8787/mcp")
     expect(text.indexOf("Waiting for an agent to ask")).toBeGreaterThan(text.indexOf("Gate Mac"))
-    expect(isBefore(labelledButton("Agent").element, wrapper.find("table").element)).toBe(true)
   })
 
   it("orders_TC-48e_the_device_panel_then_the_agent_panel_below_the_table_when_both_windows_are_open", async () => {

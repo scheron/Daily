@@ -6,6 +6,7 @@ import {toLocaleDateTime} from "@daily/std"
 import {useSyncServerStore} from "@/stores/sync-server"
 import BaseButton from "@/ui/base/BaseButton"
 import BaseIcon from "@/ui/base/BaseIcon.vue"
+import {cn} from "@/utils/ui/tailwindcss"
 import {useWindowCountdown} from "../composables/useWindowCountdown"
 
 const syncServerStore = useSyncServerStore()
@@ -14,7 +15,11 @@ const expiresAt = computed(() => syncServerStore.membership?.enrollmentWindow?.e
 
 const isWaiting = computed(() => expiresAt.value !== null)
 
-const {countdownLabel, countdownClass} = useWindowCountdown(expiresAt, syncServerStore.listMembership)
+const {countdownLabel, isWarning} = useWindowCountdown(expiresAt, syncServerStore.listMembership)
+
+const countdownClass = computed(() =>
+  cn("flex items-center gap-1.5 text-[13px] tabular-nums", isWarning.value ? "text-warning" : "text-base-content/50"),
+)
 
 async function onCancel() {
   try {

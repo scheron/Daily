@@ -8,6 +8,7 @@ import {toasts} from "@/composables/useToasts"
 import {useAiStore} from "@/stores/ai"
 import BaseButton from "@/ui/base/BaseButton"
 import {cn} from "@/utils/ui/tailwindcss"
+import {canLinkTasks} from "./utils/canLinkTasks"
 import ChatMarkdown from "./{fragments}/ChatMarkdown"
 import MessageReasoning from "./{fragments}/MessageReasoning.vue"
 import ToolCallGroup from "./{fragments}/ToolCallGroup"
@@ -31,7 +32,7 @@ defineEmits<{
 const aiStore = useAiStore()
 
 const isUser = computed(() => props.message.role === "user")
-const canLinkTasks = computed(() => props.message.isFinalReply ?? (props.message.status === "complete" || props.message.status === undefined))
+const hasTaskLinks = computed(() => canLinkTasks(props.message))
 const isStreaming = computed(() => props.message.status === "streaming")
 const hasFinalContent = computed(() => (props.message.content?.length ?? 0) > 0)
 const canRetryFailed = computed(() => props.message.status === "failed" && props.isLast && props.precedingIsUser)
@@ -76,7 +77,7 @@ function copyMessage() {
             <ToolCallGroup v-else :tools="block.tools" :streaming="isStreaming && i === blocks.length - 1" />
           </template>
 
-          <ChatMarkdown v-if="message.content" :text="message.content" :task-links="canLinkTasks" />
+          <ChatMarkdown v-if="message.content" :text="message.content" :task-links="hasTaskLinks" />
 
           <p v-if="message.status === 'cancelled'" class="text-base-content/50 text-xs italic">Generation stopped.</p>
 
