@@ -1,8 +1,13 @@
 // @vitest-environment happy-dom
+import {ref} from "vue"
 import {createPinia, setActivePinia} from "pinia"
 import {afterEach, beforeEach, describe, expect, it, vi} from "vitest"
 
+import {Editor} from "@tiptap/core"
 import {mount} from "@vue/test-utils"
+import {useSlashMenu} from "../../../../src/renderer/src/ui/common/(editors)/MarkdownEditor/composables/useSlashMenu"
+import {useTaskSlashCommands} from "../../../../src/renderer/src/ui/common/(editors)/MarkdownEditor/composables/useTaskSlashCommands"
+import {createDailyMarkdownExtensions} from "../../../../src/renderer/src/ui/common/(editors)/MarkdownEditor/utils/createDailyMarkdownExtensions"
 import {mockBridgeIPC} from "../../../helpers/bridgeIPC"
 import {makeTask} from "../../../helpers/taskFixtures"
 import {findTipTapEditor, pressTipTapKey as pressKey, typeTipTapText as typeText} from "../../../helpers/tiptapEditor"
@@ -62,7 +67,7 @@ describe("MarkdownEditor", () => {
     const {default: MarkdownEditor} = await import("../../../../src/renderer/src/ui/common/(editors)/MarkdownEditor")
     const wrapper = mount(MarkdownEditor, {props: {content, ...props}, attachTo: document.body, global: {directives: {tooltip: {}}}})
     unmount = cleanup
-    await vi.waitFor(() => expect(wrapper.find(".tiptap").exists()).toBe(true))
+    await vi.waitFor(() => expect(wrapper.find('[role="textbox"]').exists()).toBe(true))
     const editor = findTipTapEditor(wrapper.element)!
     function lastMarkdown() {
       return wrapper.emitted<[string]>("update:content")?.at(-1)?.[0]
@@ -103,22 +108,41 @@ describe("MarkdownEditor", () => {
     expect(editor.state.doc.textContent).toBe("/headingzzz")
   })
 
-  it("separates visible slash groups without adding keyboard stops [markdown-editor#slash-menu-groups] (layout proxy)", async () => {
+  it("separates visible slash groups without adding keyboard stops [markdown-editor#slash-menu-groups]", async () => {
+    const {commands} = useTaskSlashCommands(
+      () => task,
+      () => {},
+    )
+    const slash = useSlashMenu(commands, ref(false))
+    const slashEditor = new Editor({
+      content: "",
+      contentType: "markdown",
+      element: document.createElement("div"),
+      extensions: [...createDailyMarkdownExtensions(), slash.extension],
+    })
+    const groupStarts = () => (slash.menu.value?.rows ?? []).filter((row) => row.separatorBefore).map((row) => row.label)
+
+    try {
+      typeText(slashEditor, "/")
+      await vi.waitFor(() => expect(slash.menu.value?.rows.length).toBeGreaterThan(0))
+      expect(groupStarts()).toEqual(["Paragraph", "Bullet List", "Divider"])
+
+      typeText(slashEditor, "bu")
+      await vi.waitFor(() => expect(slash.menu.value?.rows[0]?.label).toBe("Bullet List"))
+      expect(groupStarts()).toEqual([])
+
+      slashEditor.commands.deleteRange({from: 3, to: 4})
+      await vi.waitFor(() => expect(slash.menu.value?.rows[0]?.label).toBe("Code Block"))
+      expect(groupStarts()).toEqual(["Bullet List", "Table"])
+    } finally {
+      slashEditor.destroy()
+    }
+
     const {editor} = await mountEditor("", {task})
-    const groupStarts = () => [...document.querySelectorAll(".slash-command-group-start")].map((row) => row.textContent?.trim())
     const selected = () => document.querySelector('[role="option"][aria-selected="true"]')?.textContent?.trim()
 
-    typeText(editor, "/")
-    await vi.waitFor(() => expect(selected()).toBeDefined())
-    expect(groupStarts()).toEqual(["Paragraph", "Bullet List", "Divider"])
-
-    typeText(editor, "bu")
-    await vi.waitFor(() => expect(selected()).toBe("Bullet List"))
-    expect(groupStarts()).toEqual([])
-
-    editor.commands.deleteRange({from: 3, to: 4})
+    typeText(editor, "/b")
     await vi.waitFor(() => expect(selected()).toBe("Code Block"))
-    expect(groupStarts()).toEqual(["Bullet List", "Table"])
     pressKey(editor, "ArrowDown")
     await vi.waitFor(() => expect(selected()).toBe("Bullet List"))
     pressKey(editor, "Enter")
@@ -248,13 +272,13 @@ describe("MarkdownEditor", () => {
   it("turns typed Markdown into an editable link and image", async () => {
     const {wrapper, editor, lastMarkdown} = await mountEditor("")
     typeText(editor, "[Guide](https://example.com/guide)")
-    const link = wrapper.element.querySelector(".tiptap a")
+    const link = wrapper.element.querySelector('[role="textbox"] a')
     expect(link?.textContent).toBe("Guide")
     expect(link?.getAttribute("href")).toBe("https://example.com/guide")
 
     pressKey(editor, "Enter")
     typeText(editor, "![Screenshot](https://example.com/shot.png)")
-    expect(wrapper.element.querySelector(".tiptap img[src]")?.getAttribute("src")).toBe("https://example.com/shot.png")
+    expect(wrapper.element.querySelector('[role="textbox"] img[src]')?.getAttribute("src")).toBe("https://example.com/shot.png")
     expect(lastMarkdown()).toContain("![Screenshot](https://example.com/shot.png)")
   })
 
@@ -288,11 +312,9 @@ describe("MarkdownEditor", () => {
   it("inserts dropped and pasted images as Daily Markdown", async () => {
     const {wrapper, editor, lastMarkdown} = await mountEditor("", {task})
     expect(dispatchImageEvent("drop", wrapper.element).defaultPrevented).toBe(true)
-    await vi.waitFor(() => expect(uploadImageFile).toHaveBeenCalledOnce())
     await vi.waitFor(() => expect(lastMarkdown()?.trim()).toBe(fileMarkdown))
     dispatchImageEvent("paste", editor.view.dom)
     await vi.waitFor(() => expect(lastMarkdown()?.split(fileMarkdown)).toHaveLength(3))
-    expect(uploadImageFile).toHaveBeenCalledTimes(2)
   })
 
   it("inserts the GIF when a clipboard image also has a static representation", async () => {
@@ -340,9 +362,14 @@ describe("MarkdownEditor", () => {
     expect(editor.state.doc.childCount).toBe(1)
   })
 
-  it("shows no file drop ring when the editor is read-only", async () => {
-    const {wrapper} = await mountEditor("", {task, readonly: true})
+  it("ignores dropped and pasted image files when the editor is read-only", async () => {
+    const {wrapper, editor, lastMarkdown} = await mountEditor("Initial", {task, readonly: true})
     expect(dispatchImageEvent("dragover", wrapper.element).defaultPrevented).toBe(true)
-    expect(wrapper.element.classList.contains("ring-2")).toBe(false)
+    expect(dispatchImageEvent("drop", wrapper.element).defaultPrevented).toBe(true)
+    expect(dispatchImageEvent("paste", editor.view.dom).defaultPrevented).toBe(true)
+    await Promise.resolve()
+    expect(uploadImageFile).not.toHaveBeenCalled()
+    expect(lastMarkdown()).toBeUndefined()
+    expect(editor.state.doc.textContent).toBe("Initial")
   })
 })

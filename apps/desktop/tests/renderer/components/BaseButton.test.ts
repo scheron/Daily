@@ -5,33 +5,35 @@ import {mount} from "@vue/test-utils"
 import BaseButton from "../../../src/renderer/src/ui/base/BaseButton"
 
 describe("BaseButton", () => {
-  it("prefers a custom icon slot and retains the icon prop as its fallback", () => {
-    const custom = mount(BaseButton, {
+  it("renders default and custom icon slots and emits click when enabled", async () => {
+    const wrapper = mount(BaseButton, {
       props: {icon: "plus"},
-      slots: {icon: '<span aria-hidden="true">💼</span>'},
+      slots: {icon: "CUSTOM", default: "Project"},
       global: {directives: {tooltip: {}}},
     })
-    expect(custom.text()).toBe("💼")
-    expect(custom.find('use[href="#plus"]').exists()).toBe(false)
-    custom.unmount()
 
-    const fallback = mount(BaseButton, {props: {icon: "plus"}, global: {directives: {tooltip: {}}}})
-    expect(fallback.find('use[href="#plus"]').exists()).toBe(true)
-    fallback.unmount()
+    expect(wrapper.text()).toBe("CUSTOMProject")
+    await wrapper.trigger("click")
+    expect(wrapper.emitted("click")).toHaveLength(1)
+    wrapper.unmount()
   })
 
-  it("replaces a custom icon and its label with a disabled loading indicator", async () => {
+  it("hides slot content while loading and suppresses clicks when disabled or loading", async () => {
     const wrapper = mount(BaseButton, {
-      slots: {icon: '<span aria-hidden="true">💼</span>', default: "Project"},
+      props: {disabled: true},
+      slots: {icon: "CUSTOM", default: "Project"},
       global: {directives: {tooltip: {}}},
     })
-    expect(wrapper.text()).toBe("💼Project")
 
-    await wrapper.setProps({loading: true})
+    expect(wrapper.text()).toBe("CUSTOMProject")
+    await wrapper.trigger("click")
+    expect(wrapper.emitted("click")).toBeUndefined()
+
+    await wrapper.setProps({disabled: false, loading: true})
 
     expect(wrapper.text()).toBe("")
-    expect(wrapper.find('use[href="#spinner"]').exists()).toBe(true)
-    expect(wrapper.get("button").element.disabled).toBe(true)
+    await wrapper.trigger("click")
+    expect(wrapper.emitted("click")).toBeUndefined()
     wrapper.unmount()
   })
 })

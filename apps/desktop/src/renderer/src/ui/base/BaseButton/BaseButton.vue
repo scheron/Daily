@@ -44,6 +44,7 @@ function getButtonClasses(hasContent: boolean) {
     v-tooltip="{content: $slots.tooltip ?? tooltip, placement: tooltipPosition, delayMs: tooltipDelayMs}"
     :class="getButtonClasses(!!$slots.default)"
     :disabled="disabled || loading"
+    :aria-busy="loading || undefined"
   >
     <BaseIcon v-if="loading" name="spinner" :class="spinnerClass" />
     <template v-else>

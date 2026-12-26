@@ -179,6 +179,37 @@ it("prunes only out-of-scope selections in the same change that narrows the proj
   }
 })
 
+it("toggles agent status filters and runs search without a query", async () => {
+  vi.useFakeTimers()
+  const task = makeTask({status: "ready_to_merge", content: "Ready to ship"})
+  mockBridgeIPC({
+    async "search:page"({statuses}: TaskSearchRequest) {
+      const items = statuses?.includes(task.status) ? [{task, branch: null, score: 0}] : []
+      return {items, total: items.length, revision: "filtered"}
+    },
+  })
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  const scope = effectScope()
+  try {
+    const controls = scope.run(useSearchFilters)!
+    const search = scope.run(() => useSearch(controls.filters))!
+
+    controls.toggleStatus("ready_to_merge")
+    await vi.advanceTimersByTimeAsync(0)
+
+    expect(controls.filters.value?.statuses).toEqual(["ready_to_merge"])
+    expect(search.items.value.map(({task: item}) => item.id)).toEqual([task.id])
+
+    controls.toggleStatus("ready_to_merge")
+    expect(controls.filters.value).toBeNull()
+  } finally {
+    scope.stop()
+    disposePinia(pinia)
+    vi.useRealTimers()
+  }
+})
+
 function makeTag(id: string, branchId: string, name: string): Tag {
   return {id, branchId, name, color: "red", createdAt: "", updatedAt: "", deletedAt: null}
 }

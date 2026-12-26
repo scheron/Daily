@@ -21,6 +21,7 @@ function getIconClasses(titleClass: string) {
       :items="options"
       :item-key="(option) => option.status"
       :filter-by="(option) => option.label"
+      :is-selected="(option) => option.status === status"
       placeholder="Set status..."
       empty-text="No statuses found"
       @select="emit('update', $event.status)"

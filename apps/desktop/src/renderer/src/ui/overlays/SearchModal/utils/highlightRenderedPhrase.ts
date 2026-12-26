@@ -22,7 +22,7 @@ export function highlightRenderedPhrase(root: HTMLElement, phrase: string) {
         flushSpan()
         cell = nextCell
       }
-      if (!current.parentElement?.closest(".markdown-search-highlight")) parts.push({node: current, start: text.length})
+      if (!current.parentElement?.closest("mark")) parts.push({node: current, start: text.length})
       text += current.data
     }
   }

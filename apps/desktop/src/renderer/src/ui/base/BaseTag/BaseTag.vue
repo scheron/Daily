@@ -40,7 +40,7 @@ function onRemove(event: MouseEvent) {
 </script>
 
 <template>
-  <button type="button" :class="tagClass" :style="{'--tag-color': tag.color}">
+  <button type="button" :class="tagClass" :aria-pressed="selectable ? Boolean(active) : undefined" :style="{'--tag-color': tag.color}">
     <span class="leading-none" :class="hashClass">#</span>
     <span class="truncate" :class="nameClass">{{ tag.name }}</span>
     <span

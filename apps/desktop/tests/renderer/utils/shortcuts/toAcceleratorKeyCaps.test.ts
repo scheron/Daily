@@ -4,13 +4,14 @@ import {beforeEach, describe, expect, it, vi} from "vitest"
 
 import {toAcceleratorKeyCaps} from "../../../../src/renderer/src/utils/shortcuts/toAcceleratorKeyCaps"
 import {toShortcutKeys} from "../../../../src/renderer/src/utils/shortcuts/toShortcutKeys"
+import {mockBridgeIPC} from "../../../helpers/bridgeIPC"
 
 describe("toAcceleratorKeyCaps", () => {
   let isMac = true
 
   beforeEach(() => {
     isMac = true
-    window.BridgeIPC = {"platform:is-mac": vi.fn(() => isMac)}
+    mockBridgeIPC({"platform:is-mac": vi.fn(() => isMac)})
   })
 
   it("shows Control as ⌃ on macOS", () => {
@@ -23,6 +24,15 @@ describe("toAcceleratorKeyCaps", () => {
     isMac = false
 
     expect(toAcceleratorKeyCaps("Control+Shift+A")).toEqual(["Ctrl", "Shift", "A"])
+  })
+
+  it("maps punctuation, Return, and Escape to their keycap symbols", () => {
+    expect(toAcceleratorKeyCaps("CmdOrCtrl+N")).toEqual(["⌘", "N"])
+    expect(toAcceleratorKeyCaps("CmdOrCtrl+Shift+A")).toEqual(["⌘", "⇧", "A"])
+    expect(toAcceleratorKeyCaps("CmdOrCtrl+,")).toEqual(["⌘", ","])
+    expect(toAcceleratorKeyCaps("CmdOrCtrl+`")).toEqual(["⌘", "`"])
+    expect(toAcceleratorKeyCaps("CmdOrCtrl+Enter")).toEqual(["⌘", "↵"])
+    expect(toAcceleratorKeyCaps("Escape")).toEqual(["Esc"])
   })
 
   it("keeps rendering the app's own CmdOrCtrl shortcuts the same", () => {

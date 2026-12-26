@@ -5,7 +5,7 @@ export function appendHighlightedText(parent: HTMLElement, text: string, ranges:
   let cursor = 0
   for (const [from, to] of ranges) {
     if (cursor < from) parent.append(text.slice(cursor, from))
-    const mark = document.createElement("span")
+    const mark = document.createElement("mark")
     mark.className = "markdown-search-highlight"
     mark.textContent = text.slice(from, to)
     parent.append(mark)

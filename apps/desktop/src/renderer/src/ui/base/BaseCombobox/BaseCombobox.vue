@@ -11,6 +11,8 @@ const props = withDefaults(
     itemKey: (item: T) => string | number
     /** Text used to filter and to detect an exact match (for the create footer). */
     filterBy?: (item: T) => string
+    /** Marks the matching option with `aria-selected="true"`. */
+    isSelected?: (item: T) => boolean
     /** Selecting a row emits `select` then `close`. The footer emits only `select-footer`, so the consumer closes once its create finishes. */
     single?: boolean
     /** With `single`, keeps the popup open for a click this returns true for; the row still emits `select`. */
@@ -127,9 +129,11 @@ function onKeydown(event: KeyboardEvent) {
       />
     </div>
 
-    <ul ref="list" class="max-h-60 overflow-y-auto p-1">
+    <ul ref="list" role="listbox" class="max-h-60 overflow-y-auto p-1">
       <li v-for="(item, i) in filtered" :key="itemKey(item)">
         <div
+          role="option"
+          :aria-selected="isSelected ? isSelected(item) : undefined"
           :data-active="i === activeIndex"
           :class="getRowClasses(i === activeIndex)"
           @mouseenter="activeIndex = i"
@@ -140,7 +144,13 @@ function onKeydown(event: KeyboardEvent) {
       </li>
 
       <li v-if="showFooter">
-        <div :data-active="activeIndex === filtered.length" :class="footerClass" @mouseenter="activeIndex = filtered.length" @click="selectFooter()">
+        <div
+          role="option"
+          :data-active="activeIndex === filtered.length"
+          :class="footerClass"
+          @mouseenter="activeIndex = filtered.length"
+          @click="selectFooter()"
+        >
           <slot name="footer" :query="trimmedQuery" />
         </div>
       </li>

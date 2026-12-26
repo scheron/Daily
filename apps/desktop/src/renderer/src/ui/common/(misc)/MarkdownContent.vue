@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import {computed, ref, toRef, useTemplateRef, watch} from "vue"
+import {computed, toRef, useTemplateRef} from "vue"
 
-import {useBatchedResizeObserver} from "@/composables/useBatchedResizeObserver"
+import {useContentClamp} from "@/composables/useContentClamp"
 import {useMarkdownPreview} from "@/composables/useMarkdownPreview"
 import {useImagePreviewModal} from "@/ui/overlays/ImagePreviewModal"
 import {cn} from "@/utils/ui/tailwindcss"
@@ -20,24 +20,14 @@ const props = withDefaults(
 const containerRef = useTemplateRef<HTMLDivElement>("container")
 const content = toRef(props, "content")
 const minimizable = toRef(props, "minimizable")
-const shouldClamp = ref(false)
 
 const previewOptions = computed(() => ({isCompact: false, isCodeClipped: props.clipCode}))
 
 const {open: openImagePreview} = useImagePreviewModal()
 const contentElementRef = useMarkdownPreview(containerRef, content, previewOptions)
-const observedContent = computed(() => (minimizable.value ? contentElementRef.value : null))
-useBatchedResizeObserver([observedContent], {read: readContentHeight, write: applyClamp})
+const {shouldClamp} = useContentClamp(contentElementRef, minimizable)
 
 const markdownViewClass = computed(() => cn("markdown-view", {"is-minimized": shouldClamp.value}))
-
-function readContentHeight(): number {
-  return contentElementRef.value?.scrollHeight ?? 0
-}
-
-function applyClamp(height: number) {
-  shouldClamp.value = props.minimizable && height > 200
-}
 
 function onContentClick(event: MouseEvent) {
   const target = event.target
@@ -51,8 +41,6 @@ function onContentClick(event: MouseEvent) {
   event.stopPropagation()
   openImagePreview(image.currentSrc || image.src, image.alt || "Image preview")
 }
-
-watch([contentElementRef, minimizable], () => applyClamp(readContentHeight()), {flush: "sync"})
 </script>
 
 <template>

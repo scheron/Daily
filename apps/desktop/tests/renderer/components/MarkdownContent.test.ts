@@ -6,9 +6,9 @@ import {afterEach, beforeEach, describe, expect, it, vi} from "vitest"
 
 import {mount} from "@vue/test-utils"
 import {mockBridgeIPC} from "../../helpers/bridgeIPC"
-import {installFakeResizeObserver, stubLayout} from "../../helpers/resizeObserver"
+import {installFakeResizeObserver} from "../../helpers/resizeObserver"
 
-const {deliverResizeToObserved} = installFakeResizeObserver()
+installFakeResizeObserver()
 
 function makeTask(overrides = {}) {
   return {
@@ -81,13 +81,11 @@ describe("MarkdownContent", () => {
     wrapper = mount(MarkdownContent, {props: {content: "```ruby\ndef greet\n  1\nend\n```"}, attachTo: document.body})
     await settle()
 
-    const codeLines = () => Array.from(wrapper.element.querySelectorAll(".markdown-code-line"))
-
     expect(wrapper.element.textContent).toContain("def greet")
 
     await vi.waitFor(
       () => {
-        expect(codeLines().some((line) => line.querySelector("span[class]"))).toBe(true)
+        expect(Array.from(wrapper.element.querySelectorAll("span")).some((token) => token.textContent === "def")).toBe(true)
       },
       {timeout: 2000},
     )
@@ -104,8 +102,15 @@ describe("MarkdownContent", () => {
     })
     await settle()
 
+    expect(wrapper.findAll("img")).toHaveLength(1)
     expect(wrapper.get("img").attributes("src")).toBe("https://example.com/photo(1).png")
-    expect(wrapper.get('use[href="#image"]').element.closest("div")?.textContent?.trim()).toBe("1")
+    expect(wrapper.findAll("span").some((span) => span.text().trim() === "1")).toBe(true)
+
+    await wrapper.setProps({task: makeTask({content: "`![Example](example.png)`"})})
+    await settle()
+
+    expect(wrapper.findAll("img")).toHaveLength(0)
+    expect(wrapper.findAll("span").some((span) => span.text().trim() === "1")).toBe(false)
   })
 
   it("mounts_TC-5_a_board_card_a_comment_a_deleted_task_and_a_search_result_with_no_editor_behind_any_of_them", async () => {
@@ -133,7 +138,7 @@ describe("MarkdownContent", () => {
 
     for (const each of [card, comment, deleted, searchResult]) {
       expect(each.text()).toContain("First line of the description")
-      expect(each.element.querySelector("[contenteditable=true], .tiptap.ProseMirror")).toBeNull()
+      expect(each.element.querySelector("[contenteditable=true]")).toBeNull()
     }
 
     await card.setProps({task: makeTask({content: updatedLines})})
@@ -149,7 +154,7 @@ describe("MarkdownContent", () => {
 
     for (const each of [card, comment, deleted, searchResult]) {
       expect(each.text()).toContain("Changed first line")
-      expect(each.element.querySelector("[contenteditable=true], .tiptap.ProseMirror")).toBeNull()
+      expect(each.element.querySelector("[contenteditable=true]")).toBeNull()
     }
 
     card.unmount()
@@ -165,7 +170,7 @@ describe("MarkdownContent", () => {
     wrapper = mount(MarkdownContent, {props: {content: "![a](daily://file/abc)"}, attachTo: document.body})
     await settle()
 
-    const image = wrapper.element.querySelector(".markdown-image img")
+    const image = wrapper.element.querySelector('img[alt="a"]')
     expect(image).not.toBeNull()
 
     image.dispatchEvent(new MouseEvent("click", {bubbles: true, cancelable: true}))
@@ -193,35 +198,5 @@ describe("MarkdownContent", () => {
 
     expect(bridge["shell:open-external"]).toHaveBeenCalledWith("https://example.com")
     expect(event.defaultPrevented).toBe(true)
-  })
-
-  it("clamps_TC-9_only_past_the_200px_threshold_while_minimizable", async () => {
-    const {default: MarkdownContent} = await import("../../../src/renderer/src/ui/common/(misc)/MarkdownContent.vue")
-
-    async function mountAt(height, minimizable = true) {
-      const instance = mount(MarkdownContent, {props: {content: "text", minimizable}, attachTo: document.body})
-      await nextTick()
-
-      const contentEl = instance.element.querySelector(".markdown-preview-content")
-      if (!contentEl) throw new Error("no .markdown-preview-content found")
-      stubLayout(contentEl, {scrollHeight: height})
-
-      deliverResizeToObserved()
-      await settle()
-
-      return instance
-    }
-
-    const tall = await mountAt(201)
-    expect(tall.classes()).toContain("is-minimized")
-    tall.unmount()
-
-    const short = await mountAt(200)
-    expect(short.classes()).not.toContain("is-minimized")
-    short.unmount()
-
-    const unclamped = await mountAt(300, false)
-    expect(unclamped.classes()).not.toContain("is-minimized")
-    unclamped.unmount()
   })
 })

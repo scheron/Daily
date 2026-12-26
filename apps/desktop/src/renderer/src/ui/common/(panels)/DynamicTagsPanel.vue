@@ -61,10 +61,10 @@ function readVisibleIndices(): number[] {
 
   const rowStyle = rowRef.value ? getComputedStyle(rowRef.value) : null
   const rowInsetWidth = rowStyle
-    ? parseFloat(rowStyle.paddingLeft) +
-      parseFloat(rowStyle.paddingRight) +
-      parseFloat(rowStyle.borderLeftWidth) +
-      parseFloat(rowStyle.borderRightWidth)
+    ? (parseFloat(rowStyle.paddingLeft) || 0) +
+      (parseFloat(rowStyle.paddingRight) || 0) +
+      (parseFloat(rowStyle.borderLeftWidth) || 0) +
+      (parseFloat(rowStyle.borderRightWidth) || 0)
     : 0
   const availableWidth = containerWidth - rowInsetWidth
 
@@ -90,7 +90,7 @@ watch(
     </span>
 
     <template v-else>
-      <div ref="measure" class="pointer-events-none absolute left-0 top-0 flex items-center gap-2 opacity-0">
+      <div ref="measure" aria-hidden="true" inert class="pointer-events-none absolute left-0 top-0 flex items-center gap-2 opacity-0">
         <BaseTag v-for="tag in tags" :key="tag.id" :tag="tag" :active="isActiveTag(tag.id)" :selectable="selectable" :size="size" />
       </div>
 

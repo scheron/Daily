@@ -5,6 +5,7 @@ const props = withDefaults(
   defineProps<{
     modelValue: number
     max?: number
+    label?: string
   }>(),
   {
     max: Infinity,
@@ -65,6 +66,7 @@ function onBeforeInput(event: InputEvent) {
 <template>
   <input
     :value="modelValue"
+    :aria-label="label"
     type="text"
     inputmode="numeric"
     placeholder="0"

@@ -28,9 +28,9 @@ describe("SearchResultItem", () => {
 
     try {
       await nextTick()
-      expect(wrapper.get("strong .markdown-search-highlight").text()).toBe("Travel")
-      expect(wrapper.findAll(".markdown-search-highlight").map((mark) => mark.text())).toEqual(["Travel", "docs", "travel", "docs"])
-      expect(wrapper.get(".markdown-preview-content").text()).toBe("Travel docs and travel docs")
+      expect(wrapper.get("strong mark").text()).toBe("Travel")
+      expect(wrapper.findAll("mark").map((mark) => mark.text())).toEqual(["Travel", "docs", "travel", "docs"])
+      expect(wrapper.get("p").text()).toBe("Travel docs and travel docs")
     } finally {
       wrapper.unmount()
     }
@@ -51,8 +51,8 @@ describe("SearchResultItem", () => {
 
     try {
       await nextTick()
-      expect(wrapper.findAll(".markdown-search-highlight").map((mark) => mark.element.textContent)).toEqual(marks)
-      expect(wrapper.find(".markdown-search-highlight .markdown-search-highlight").exists()).toBe(false)
+      expect(wrapper.findAll("mark").map((mark) => mark.element.textContent)).toEqual(marks)
+      expect(wrapper.find("mark mark").exists()).toBe(false)
     } finally {
       wrapper.unmount()
     }
@@ -66,8 +66,8 @@ describe("SearchResultItem", () => {
 
     try {
       await nextTick()
-      expect(wrapper.get(".markdown-preview-content").element.textContent).toBe("İİİ.")
-      expect(wrapper.findAll(".markdown-search-highlight").map((mark) => mark.element.textContent)).toEqual(["İ", "İİ"])
+      expect(wrapper.get("p").element.textContent).toBe("İİİ.")
+      expect(wrapper.findAll("mark").map((mark) => mark.element.textContent)).toEqual(["İ", "İİ"])
     } finally {
       wrapper.unmount()
     }
@@ -82,11 +82,11 @@ describe("SearchResultItem", () => {
       await nextTick()
       expect(
         wrapper
-          .findAll(".markdown-line")
-          .filter((line) => line.find(".markdown-search-highlight").exists())
+          .findAll("p")
+          .filter((line) => line.find("mark").exists())
           .map((line) => line.text()),
       ).toEqual(["Later travel docs."])
-      expect(wrapper.findAll(".markdown-search-highlight").map((mark) => mark.element.textContent)).toEqual(["travel", " docs"])
+      expect(wrapper.findAll("mark").map((mark) => mark.element.textContent)).toEqual(["travel", " docs"])
     } finally {
       wrapper.unmount()
     }
@@ -102,9 +102,9 @@ describe("SearchResultItem", () => {
 
     try {
       await nextTick()
-      expect(wrapper.findAll("th .markdown-search-highlight").map((mark) => mark.text())).toEqual([])
-      expect(wrapper.findAll("td .markdown-search-highlight").map((mark) => mark.text())).toEqual(["Travel", "docs"])
-      expect(wrapper.findAll(".markdown-line .markdown-search-highlight").map((mark) => mark.text())).toEqual(["travel", "docs"])
+      expect(wrapper.findAll("th mark").map((mark) => mark.text())).toEqual([])
+      expect(wrapper.findAll("td mark").map((mark) => mark.text())).toEqual(["Travel", "docs"])
+      expect(wrapper.findAll("p mark").map((mark) => mark.text())).toEqual(["travel", "docs"])
     } finally {
       wrapper.unmount()
     }
@@ -178,11 +178,11 @@ describe("SearchResultItem", () => {
     })
 
     await nextTick()
-    expect(wrapper.find("strong .markdown-search-highlight").text()).toBe("first")
+    expect(wrapper.find("strong mark").text()).toBe("first")
 
     await wrapper.setProps({result: makeSearchResult({task, matches: [match("second")]})})
-    expect(wrapper.find("strong .markdown-search-highlight").exists()).toBe(false)
-    expect(wrapper.find("code .markdown-search-highlight").text()).toBe("second")
+    expect(wrapper.find("strong mark").exists()).toBe(false)
+    expect(wrapper.find("code mark").text()).toBe("second")
     expect(wrapper.find("[contenteditable=true]").exists()).toBe(false)
 
     wrapper.unmount()

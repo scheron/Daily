@@ -1,59 +1,21 @@
 <script setup lang="ts">
-import {computed, ref} from "vue"
+import {milestoneCompletion} from "@daily/protocol"
 
-import {milestoneCompletion, sortMilestones} from "@daily/protocol"
-
-import {toasts} from "@/composables/useToasts"
-import {useMilestonesStore} from "@/stores/milestones"
+import {useMilestoneCombobox} from "@/composables/useMilestoneCombobox"
 import BaseCombobox from "@/ui/base/BaseCombobox"
 import BaseIcon from "@/ui/base/BaseIcon.vue"
 import MilestoneIcon from "@/ui/common/(icons)/MilestoneIcon.vue"
 
-import type {MilestoneWithProgress} from "@/stores/milestones"
 import type {Milestone, Task} from "@daily/protocol"
-
-type Row = {kind: "none"} | {kind: "milestone"; milestone: MilestoneWithProgress}
 
 const props = defineProps<{task: Task}>()
 const emit = defineEmits<{update: [milestoneId: Milestone["id"] | null]; close: []}>()
 
-const milestonesStore = useMilestonesStore()
-
-const query = ref("")
-
-const sortedMilestones = computed(() => sortMilestones(milestonesStore.milestonesForBranch(props.task.branchId)))
-
-const rows = computed<Row[]>(() => [{kind: "none"}, ...sortedMilestones.value.map((milestone): Row => ({kind: "milestone", milestone}))])
-
-function getRowId(row: Row): Milestone["id"] | null {
-  return row.kind === "none" ? null : row.milestone.id
-}
-
-function getRowLabel(row: Row): string {
-  return row.kind === "none" ? "No milestone" : row.milestone.name
-}
-
-function isSelected(row: Row): boolean {
-  return props.task.milestoneId === getRowId(row)
-}
-
-function selectRow(row: Row) {
-  if (!isSelected(row)) emit("update", getRowId(row))
-}
-
-async function createMilestone() {
-  const name = query.value.trim()
-  if (!name) return
-
-  const created = await milestonesStore.createMilestone(name, null, props.task.branchId)
-  if (!created) {
-    toasts.error("Failed to create milestone")
-    return
-  }
-
-  emit("update", created.id)
-  emit("close")
-}
+const {query, rows, getRowKey, getRowLabel, isSelected, selectRow, createMilestone} = useMilestoneCombobox({
+  task: () => props.task,
+  onUpdate: (milestoneId) => emit("update", milestoneId),
+  onClose: () => emit("close"),
+})
 </script>
 
 <template>
@@ -61,8 +23,9 @@ async function createMilestone() {
     <BaseCombobox
       single
       :items="rows"
-      :item-key="(row) => getRowId(row) ?? 'none'"
+      :item-key="getRowKey"
       :filter-by="getRowLabel"
+      :is-selected="isSelected"
       placeholder="Search or create milestone..."
       empty-text="No milestones found"
       @update:query="query = $event"

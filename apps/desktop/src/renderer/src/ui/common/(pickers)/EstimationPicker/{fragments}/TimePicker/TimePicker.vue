@@ -9,6 +9,7 @@ const props = withDefaults(
   defineProps<{
     time?: number
     max?: number
+    label?: string
   }>(),
   {
     time: 0,
@@ -39,7 +40,7 @@ function onDecrease() {
   <div class="flex flex-col items-center gap-2 text-xs">
     <div class="text-base-content/60 flex flex-col items-center justify-center gap-2 font-mono font-bold">
       <BaseButton icon="chevron-up" variant="ghost" @mousedown="startIncrease" @mouseup="stopIncrease" @mouseleave="stopIncrease" />
-      <NumberInput v-model="value" :max="props.max" />
+      <NumberInput v-model="value" :max="props.max" :label="props.label" />
       <BaseButton icon="chevron-down" variant="ghost" @mousedown="startDecrease" @mouseup="stopDecrease" @mouseleave="stopDecrease" />
     </div>
   </div>

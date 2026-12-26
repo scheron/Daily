@@ -1,6 +1,7 @@
 <script setup lang="ts" generic="T extends string">
-import {computed, useTemplateRef} from "vue"
+import {useTemplateRef} from "vue"
 
+import {useSegmentedNavigation} from "@/composables/useSegmentedNavigation"
 import BaseIcon from "@/ui/base/BaseIcon.vue"
 import {cn} from "@/utils/ui/tailwindcss"
 
@@ -16,14 +17,7 @@ const model = defineModel<T>({required: true})
 
 const optionEls = useTemplateRef<HTMLElement[]>("optionEls")
 
-const ARROW_STEPS: Record<string, number> = {ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1}
-
-const tabStopIndex = computed(() =>
-  Math.max(
-    0,
-    props.options.findIndex((opt) => opt.value === model.value),
-  ),
-)
+const {tabStopIndex, stepByKey} = useSegmentedNavigation(() => props.options, model)
 
 function getOptionClasses(isActive: boolean, opt: Option) {
   return cn(
@@ -34,12 +28,10 @@ function getOptionClasses(isActive: boolean, opt: Option) {
 }
 
 function onKeydown(event: KeyboardEvent, index: number) {
-  const step = ARROW_STEPS[event.key]
-  if (!step) return
+  const next = stepByKey(event.key, index)
+  if (next === null) return
 
   event.preventDefault()
-  const next = (index + step + props.options.length) % props.options.length
-  model.value = props.options[next].value
   optionEls.value?.[next]?.focus()
 }
 </script>

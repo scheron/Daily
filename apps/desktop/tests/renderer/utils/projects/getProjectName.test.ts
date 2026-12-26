@@ -23,6 +23,7 @@ describe("getProjectName", () => {
 
   it("reads a project that is not loaded as No project, and any other by its own name", () => {
     expect(getProjectName(undefined)).toBe("No project")
+    expect(getProjectName(null)).toBe("No project")
     expect(getProjectName(makeBranch())).toBe("Leki")
   })
 })
