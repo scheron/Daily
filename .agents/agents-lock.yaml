@@ -11,6 +11,9 @@ skills:
   structuring-components:
     source: front/structuring-components
     revision: c80da04
+  structuring-mvvm:
+    source: front/structuring-mvvm
+    revision: c4220af
   structuring-script-setup:
     source: front/structuring-script-setup
     revision: c80da04
