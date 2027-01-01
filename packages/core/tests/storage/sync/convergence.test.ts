@@ -81,6 +81,10 @@ describe("two-node convergence through a shared sync directory", () => {
     return {db, core, engine, root, onDataChanged}
   }
 
+  function futureTimestamp(offsetMinutes: number): string {
+    return new Date(Date.now() + offsetMinutes * 60_000).toISOString()
+  }
+
   function setRelationUpdatedAt(node: Node, aId: string, bId: string, updatedAt: string): void {
     node.db
       .prepare(`UPDATE task_relations SET updated_at = ? WHERE (blocker_id = ? AND blocked_id = ?) OR (blocker_id = ? AND blocked_id = ?)`)
@@ -193,9 +197,9 @@ describe("two-node convergence through a shared sync directory", () => {
     await nodeB.engine.syncOnce("pull")
 
     await nodeA.core.tasksService.updateTask(task.id, {content: "edit from A"})
-    setUpdatedAt(nodeA, task.id, "2027-01-01T10:00:00.000Z")
+    setUpdatedAt(nodeA, task.id, futureTimestamp(1))
     await nodeB.core.tasksService.updateTask(task.id, {content: "edit from B"})
-    setUpdatedAt(nodeB, task.id, "2027-01-01T11:00:00.000Z")
+    setUpdatedAt(nodeB, task.id, futureTimestamp(2))
 
     await nodeA.engine.syncOnce("push")
     await nodeB.engine.syncOnce("pull")
@@ -488,9 +492,9 @@ describe("two-node convergence through a shared sync directory", () => {
     await nodeB.engine.syncOnce("pull")
 
     await nodeA.core.taskCommentsService.updateComment(created.id, "edit from A")
-    setCommentUpdatedAt(nodeA, created.id, "2027-01-01T10:00:00.000Z")
+    setCommentUpdatedAt(nodeA, created.id, futureTimestamp(1))
     await nodeB.core.taskCommentsService.updateComment(created.id, "edit from B")
-    setCommentUpdatedAt(nodeB, created.id, "2027-01-01T11:00:00.000Z")
+    setCommentUpdatedAt(nodeB, created.id, futureTimestamp(2))
 
     await nodeA.engine.syncOnce("push")
     await nodeB.engine.syncOnce("pull")
@@ -604,10 +608,10 @@ describe("two-node convergence through a shared sync directory", () => {
     expect(pulledChangeset?.relations?.upserted?.some((r) => r.blockerId === taskX.id && r.blockedId === taskY.id)).toBe(true)
 
     await nodeA.core.taskRelationsService.setTaskRelations(taskY.id, {blockedBy: [taskX.id], blocks: []})
-    setRelationUpdatedAt(nodeA, taskX.id, taskY.id, "2027-01-01T10:00:00.000Z")
+    setRelationUpdatedAt(nodeA, taskX.id, taskY.id, futureTimestamp(1))
 
     await nodeB.core.taskRelationsService.setTaskRelations(taskX.id, {blockedBy: [taskY.id], blocks: []})
-    setRelationUpdatedAt(nodeB, taskX.id, taskY.id, "2027-01-01T11:00:00.000Z")
+    setRelationUpdatedAt(nodeB, taskX.id, taskY.id, futureTimestamp(2))
 
     await nodeA.engine.syncOnce("push")
     await nodeB.engine.syncOnce("pull")
@@ -666,9 +670,9 @@ describe("two-node convergence through a shared sync directory", () => {
 
     for (const id of [legacyId, marked.id]) {
       await nodeA.core.tasksService.updateTask(id, {content: "edit from A"})
-      setUpdatedAt(nodeA, id, "2027-01-01T10:00:00.000Z")
+      setUpdatedAt(nodeA, id, futureTimestamp(1))
       await nodeB.core.tasksService.updateTask(id, {content: "edit from B"})
-      setUpdatedAt(nodeB, id, "2027-01-01T11:00:00.000Z")
+      setUpdatedAt(nodeB, id, futureTimestamp(2))
     }
 
     await nodeA.engine.syncOnce("push")
