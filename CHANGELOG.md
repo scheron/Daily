@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.45.0 - 2027-01-02
+
+### ✨ New Features
+
+- **Task hover previews and inline chips** — standalone task IDs in task descriptions, comments, subtask editors, and built-in AI Assistant chats automatically appear as compact status chips. Hovering a chip—or any linked task title in Assistant replies—opens a scrollable task preview with properties and attachments, and clicking opens the task while preserving unsaved edits.
+
+### 🎨 Improvements
+
+- **Activity** — task details now show the full expanded activity timeline inline instead of truncated comment previews and a separate View all screen, keeping the current date, time, and source markers pinned while scrolling through long comments and attachments.
+- **AI Assistant** — the built-in AI Assistant can create or update multiple subtasks together in a single batch step instead of editing them one by one.
+
+---
+
 ## v0.44.1 - 2026-12-17
 
 ### 🐛 Bug Fixes
