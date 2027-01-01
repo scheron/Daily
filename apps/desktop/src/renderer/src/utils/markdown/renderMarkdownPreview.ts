@@ -12,9 +12,19 @@ import type {MarkedToken, Token, Tokens} from "marked"
 
 import "./markdownPreview.css"
 
+import {STANDALONE_ASSISTANT_TASK_ID_REGEX} from "@shared/constants/regex"
 import {MARKDOWN_FENCE_OPENER_REGEX, MARKDOWN_INLINE_LINK_REGEX, TRAILING_NEWLINES_REGEX} from "@/constants/regex"
+import {createTaskChipElement} from "@/utils/tasks/createTaskChipElement"
 
-export type MarkdownPreviewOptions = {isCompact: boolean; matches?: SearchMatch[]; isCodeClipped?: boolean; isReadOnly?: boolean}
+import type {TaskChipResolver} from "@/types/tasks"
+
+export type MarkdownPreviewOptions = {
+  isCompact: boolean
+  matches?: SearchMatch[]
+  isCodeClipped?: boolean
+  isReadOnly?: boolean
+  resolveTaskChip?: TaskChipResolver
+}
 type MarkdownPreview = {element: HTMLElement; languagesLoaded: Promise<void> | null}
 
 export function renderMarkdownPreview(source: string, options: MarkdownPreviewOptions): MarkdownPreview {
@@ -63,7 +73,7 @@ export function renderMarkdownPreview(source: string, options: MarkdownPreviewOp
       case "text": {
         const paragraph = element("p", "markdown-line")
         if (token.tokens) appendInline(paragraph, token.tokens)
-        else highlights.appendText(paragraph, token, token.text)
+        else appendText(paragraph, token, token.text)
         parent.append(paragraph)
         return
       }
@@ -112,12 +122,12 @@ export function renderMarkdownPreview(source: string, options: MarkdownPreviewOp
     }
   }
 
-  function appendInline(parent: HTMLElement, inline: readonly Token[], inTable = false) {
+  function appendInline(parent: HTMLElement, inline: readonly Token[], inTable = false, inLink = false) {
     for (const token of inline as readonly MarkedToken[]) {
       switch (token.type) {
         case "text":
-          if (token.tokens) appendInline(parent, token.tokens, inTable)
-          else highlights.appendText(parent, token, token.text)
+          if (token.tokens) appendInline(parent, token.tokens, inTable, inLink)
+          else appendText(parent, token, token.text, inLink)
           break
         case "escape":
           highlights.appendText(parent, token, token.text)
@@ -138,7 +148,7 @@ export function renderMarkdownPreview(source: string, options: MarkdownPreviewOp
         case "em":
         case "del": {
           const formatted = element(token.type)
-          appendInline(formatted, token.tokens, inTable)
+          appendInline(formatted, token.tokens, inTable, inLink)
           parent.append(formatted)
           break
         }
@@ -152,6 +162,27 @@ export function renderMarkdownPreview(source: string, options: MarkdownPreviewOp
           highlights.appendText(parent, token, token.raw)
       }
     }
+  }
+
+  function appendText(parent: HTMLElement, token: Token, text: string, inLink = false) {
+    const resolveChip = inLink ? null : (options.resolveTaskChip ?? null)
+    if (!resolveChip) {
+      highlights.appendText(parent, token, text)
+      return
+    }
+
+    let cursor = 0
+    for (const match of text.matchAll(STANDALONE_ASSISTANT_TASK_ID_REGEX)) {
+      const taskId = match[0]
+      const chip = resolveChip(taskId)
+      if (!chip) continue
+
+      const start = match.index
+      if (cursor < start) parent.append(text.slice(cursor, start))
+      parent.append(createTaskChipElement(chip, {interactive: !options.isReadOnly}))
+      cursor = start + taskId.length
+    }
+    if (cursor < text.length) parent.append(text.slice(cursor))
   }
 
   function appendLiteral(parent: HTMLElement, token: MarkedToken) {
@@ -194,7 +225,7 @@ export function renderMarkdownPreview(source: string, options: MarkdownPreviewOp
       ["https:", "http:", "mailto:"].includes(URL.parse(token.href)?.protocol ?? "")
     if (!clickable) {
       const label = element("span", "markdown-link-label")
-      appendInline(label, token.tokens, inTable)
+      appendInline(label, token.tokens, inTable, true)
       parent.append(label)
       return
     }
@@ -202,7 +233,7 @@ export function renderMarkdownPreview(source: string, options: MarkdownPreviewOp
     const link = document.createElement("a")
     link.href = token.href
     if (token.title) link.title = token.title
-    appendInline(link, token.tokens)
+    appendInline(link, token.tokens, inTable, true)
     link.addEventListener("click", (event) => {
       event.preventDefault()
       event.stopPropagation()

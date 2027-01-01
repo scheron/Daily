@@ -6,11 +6,13 @@ import {storeToRefs} from "pinia"
 import {toDateLabel} from "@daily/std"
 
 import {useCopyToClipboard} from "@/composables/useCopyToClipboard"
+import {watchTaskChipPreview} from "@/composables/watchTaskChipPreview"
 import {toasts} from "@/composables/useToasts"
 import {useAiStore} from "@/stores/ai"
 import {useThemeStore} from "@/stores/theme"
 import BaseButton from "@/ui/base/BaseButton"
 import BaseIcon from "@/ui/base/BaseIcon.vue"
+import TaskPreviewPopup from "@/ui/common/(misc)/TaskPreviewPopup"
 import WaveText from "@/ui/common/(misc)/WaveText.vue"
 import {useStickToBottom} from "./composables/useStickToBottom"
 import {useTyping} from "./composables/useTyping"
@@ -31,6 +33,7 @@ const aiStore = useAiStore()
 const {isConnectionLoading} = storeToRefs(aiStore)
 
 const messagesContainerRef = useTemplateRef<HTMLElement>("messagesContainer")
+const taskPreviewRef = useTemplateRef<InstanceType<typeof TaskPreviewPopup>>("taskPreview")
 
 const activeProvider = computed(() => aiStore.config?.provider ?? "openai")
 const activeModel = computed(() => {
@@ -65,6 +68,11 @@ const showThinkingSpinner = computed(() => {
 const {copyToClipboard, isCopied: isConversationCopied} = useCopyToClipboard({onSuccess: () => toasts.success("Conversation copied")})
 const {startTyping, stopTyping, renderTyping} = useTyping()
 const {isAwayFromBottom, scrollToBottom} = useStickToBottom(messagesContainerRef)
+watchTaskChipPreview(messagesContainerRef, {
+  show: (taskId, event, anchor) => taskPreviewRef.value?.show(taskId, event, anchor),
+  leave: (event, anchor) => taskPreviewRef.value?.leave(event, anchor),
+  includeTaskLinks: true,
+})
 
 function copyConversation() {
   const text = aiStore.messages.map((message) => `**${message.role === "user" ? "You" : "Assistant"}:** ${message.content}`).join("\n\n")
@@ -137,36 +145,38 @@ onMounted(async () => {
           <template v-else>
             <OnboardingAiCard v-if="!aiStore.hasMessages" />
 
-            <div v-else class="relative min-h-0 flex-1">
-              <div ref="messagesContainer" class="h-full space-y-5 overflow-y-auto px-4 pb-10 pt-3">
-                <ChatMessage
-                  v-for="(msg, idx) in aiStore.messages"
-                  :key="msg.id"
-                  :message="msg"
-                  :can-retry="msg.id === retryableMessageId"
-                  :is-last="idx === aiStore.messages.length - 1"
-                  :preceding-is-user="aiStore.messages[idx - 1]?.role === 'user'"
-                  @retry="aiStore.retryMessage"
-                />
+            <TaskPreviewPopup v-else id="assistant-task-preview" ref="taskPreview" placement="top">
+              <div class="relative min-h-0 flex-1">
+                <div ref="messagesContainer" class="h-full space-y-5 overflow-y-auto px-4 pb-10 pt-3">
+                  <ChatMessage
+                    v-for="(msg, idx) in aiStore.messages"
+                    :key="msg.id"
+                    :message="msg"
+                    :can-retry="msg.id === retryableMessageId"
+                    :is-last="idx === aiStore.messages.length - 1"
+                    :preceding-is-user="aiStore.messages[idx - 1]?.role === 'user'"
+                    @retry="aiStore.retryMessage"
+                  />
 
-                <ToolConfirmationCard
-                  v-if="aiStore.pendingConfirmation"
-                  :confirmation="aiStore.pendingConfirmation"
-                  @confirm="aiStore.confirmPendingToolCall"
-                  @cancel="aiStore.cancelPendingToolCall"
-                />
+                  <ToolConfirmationCard
+                    v-if="aiStore.pendingConfirmation"
+                    :confirmation="aiStore.pendingConfirmation"
+                    @confirm="aiStore.confirmPendingToolCall"
+                    @cancel="aiStore.cancelPendingToolCall"
+                  />
 
-                <ThinkErrorAiCard v-if="aiStore.isThinkError && retryableMessageId" @retry="aiStore.retryMessage" />
+                  <ThinkErrorAiCard v-if="aiStore.isThinkError && retryableMessageId" @retry="aiStore.retryMessage" />
 
-                <div v-if="showThinkingSpinner" class="flex items-start gap-3">
-                  <div class="text-base-content/60 pt-1 text-sm">
-                    <WaveText text="Thinking..." />
+                  <div v-if="showThinkingSpinner" class="flex items-start gap-3">
+                    <div class="text-base-content/60 pt-1 text-sm">
+                      <WaveText text="Thinking..." />
+                    </div>
                   </div>
                 </div>
-              </div>
 
-              <BaseButton v-if="isAwayFromBottom" variant="floating" icon="chevron-down" class="absolute bottom-3 right-4" @click="scrollToBottom" />
-            </div>
+                <BaseButton v-if="isAwayFromBottom" variant="floating" icon="chevron-down" class="absolute bottom-3 right-4" @click="scrollToBottom" />
+              </div>
+            </TaskPreviewPopup>
 
             <ChatForm
               v-focus-on-mount

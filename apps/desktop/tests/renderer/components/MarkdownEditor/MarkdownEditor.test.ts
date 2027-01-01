@@ -3,6 +3,7 @@ import {ref} from "vue"
 import {createPinia, setActivePinia} from "pinia"
 import {afterEach, beforeEach, describe, expect, it, vi} from "vitest"
 
+import {useTasksStore} from "@/stores/tasks"
 import {Editor} from "@tiptap/core"
 import {mount} from "@vue/test-utils"
 import {useSlashMenu} from "../../../../src/renderer/src/ui/common/(editors)/MarkdownEditor/composables/useSlashMenu"
@@ -371,5 +372,26 @@ describe("MarkdownEditor", () => {
     expect(uploadImageFile).not.toHaveBeenCalled()
     expect(lastMarkdown()).toBeUndefined()
     expect(editor.state.doc.textContent).toBe("Initial")
+  })
+
+  it("emits open-task on primary task chip click in editable and readonly modes and ignores non-primary clicks", async () => {
+    const liveTaskId = "DT-tgYAT0g33lAVOWNooneHz"
+    useTasksStore().tasks = [makeTask({id: liveTaskId, content: "Referenced task", status: "in_progress"})]
+
+    const {wrapper} = await mountEditor(`Inspect ${liveTaskId} next`, {taskChips: true})
+    const chip = (wrapper.element as HTMLElement).querySelector<HTMLElement>(`[data-task-chip="${liveTaskId}"]`)!
+    expect(chip).not.toBeNull()
+
+    chip.dispatchEvent(new MouseEvent("click", {bubbles: true, cancelable: true, button: 2}))
+    expect(wrapper.emitted("open-task")).toBeUndefined()
+
+    chip.dispatchEvent(new MouseEvent("click", {bubbles: true, cancelable: true, button: 0}))
+    expect(wrapper.emitted("open-task")).toEqual([[liveTaskId]])
+
+    wrapper.unmount()
+    const readonly = await mountEditor(`Inspect ${liveTaskId} next`, {taskChips: true, readonly: true})
+    const readonlyChip = (readonly.wrapper.element as HTMLElement).querySelector<HTMLElement>(`[data-task-chip="${liveTaskId}"]`)!
+    readonlyChip.dispatchEvent(new MouseEvent("click", {bubbles: true, cancelable: true, button: 0}))
+    expect(readonly.wrapper.emitted("open-task")).toEqual([[liveTaskId]])
   })
 })

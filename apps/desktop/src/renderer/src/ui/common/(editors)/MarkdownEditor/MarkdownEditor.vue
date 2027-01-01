@@ -8,6 +8,7 @@ import {autoUpdate, flip, offset, shift, useFloating} from "@floating-ui/vue"
 import {Editor, EditorContent} from "@tiptap/vue-3"
 import {useEditorAttachments} from "./composables/useEditorAttachments"
 import {useSlashMenu} from "./composables/useSlashMenu"
+import {useTaskChipDecorations} from "./composables/useTaskChipDecorations"
 import {useTaskSlashCommands} from "./composables/useTaskSlashCommands"
 import {createDailyMarkdownExtensions} from "./utils/createDailyMarkdownExtensions"
 import {createEditorInput} from "./utils/createEditorInput"
@@ -28,12 +29,15 @@ const props = withDefaults(
     /** Grows with its content and lets the host scroll. */
     grow?: boolean
     readonly?: boolean
+    /** Renders live standalone `DT-…` task IDs as interactive inline chips. */
+    taskChips?: boolean
   }>(),
-  {attachments: undefined},
+  {attachments: undefined, taskChips: false},
 )
 const emit = defineEmits<{
   "update:content": [value: string]
   patch: [updates: Partial<TaskDraft>]
+  "open-task": [taskId: Task["id"]]
 }>()
 
 let lastMarkdown = props.content
@@ -57,6 +61,7 @@ const {isDraggingOver} = useEditorAttachments(containerRef, editor, {
 })
 const taskCommands = props.task ? useTaskSlashCommands(task, (patch) => emit("patch", patch)).commands : []
 const {extension: slashExtension, menu: slashMenu, getAnchor, pick, dismiss} = useSlashMenu(taskCommands, linkDialogOpen)
+const {extension: taskChipExtension} = useTaskChipDecorations(editor, () => props.taskChips)
 
 const slashReference = computed(() =>
   editor.value && slashMenu.value ? {contextElement: editor.value.view.dom, getBoundingClientRect: getAnchor} : null,
@@ -84,6 +89,16 @@ function closeLinkDialog() {
 
 function onContentClick(event: MouseEvent) {
   if (!(event.target instanceof Element)) return
+
+  const chip = event.target.closest<HTMLElement>("[data-task-chip]")
+  const taskId = chip?.dataset.taskChip
+  if (chip && taskId) {
+    if (event.button !== 0) return
+    event.preventDefault()
+    event.stopPropagation()
+    emit("open-task", taskId)
+    return
+  }
 
   const image = event.target.closest("img[src]")
   if (image instanceof HTMLImageElement) {
@@ -119,7 +134,7 @@ function replaceEditor(markdown: string) {
     contentType: "markdown",
     editable: !props.readonly,
     autofocus: refocus ? "start" : false,
-    extensions: [...createDailyMarkdownExtensions(), slashExtension],
+    extensions: [...createDailyMarkdownExtensions(), slashExtension, taskChipExtension],
     editorProps: {
       ...createEditorInput(editor),
       attributes: {role: "textbox", "aria-label": "Markdown editor", "aria-multiline": "true"},
@@ -385,6 +400,9 @@ defineExpose({
 
 .editor-body :deep(.tiptap .daily-markdown-literal-block) {
   white-space: pre-wrap;
+}
+.editor-body :deep(.tiptap .daily-task-chip-source) {
+  display: none;
 }
 .editor-body :deep(.tiptap img[src]) {
   cursor: zoom-in;

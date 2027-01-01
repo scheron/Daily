@@ -5,10 +5,10 @@ import ConfirmPopup from "@/ui/overlays/ConfirmPopup.vue"
 import CommentSourceBadge from "./{fragments}/CommentSourceBadge.vue"
 import ActivityStamp from "../ActivityStamp.vue"
 
-import type {TaskComment} from "@daily/protocol"
+import type {Task, TaskComment} from "@daily/protocol"
 
 defineProps<{comment: TaskComment}>()
-const emit = defineEmits<{edit: [event: MouseEvent]; remove: []}>()
+const emit = defineEmits<{edit: [event: MouseEvent]; remove: []; "open-task": [taskId: Task["id"]]}>()
 </script>
 
 <template>
@@ -16,7 +16,13 @@ const emit = defineEmits<{edit: [event: MouseEvent]; remove: []}>()
     <ActivityStamp :at="comment.createdAt">
       <CommentSourceBadge :kind="comment.kind" :provider="comment.provider" />
     </ActivityStamp>
-    <MarkdownContent :content="comment.content" :minimizable="false" class="comment-markdown col-start-2 row-start-1 min-w-0 select-text" />
+    <MarkdownContent
+      :content="comment.content"
+      :minimizable="false"
+      task-chips
+      class="comment-markdown col-start-2 row-start-1 min-w-0 select-text"
+      @open-task="emit('open-task', $event)"
+    />
 
     <div class="comment-actions">
       <BaseButton variant="primary-ghost" icon="pencil" size="xs" tooltip="Edit" aria-label="Edit comment" @click="emit('edit', $event)" />

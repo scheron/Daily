@@ -7,29 +7,9 @@ import {afterEach, beforeEach, describe, expect, it, vi} from "vitest"
 import {mount} from "@vue/test-utils"
 import {mockBridgeIPC} from "../../helpers/bridgeIPC"
 import {installFakeResizeObserver} from "../../helpers/resizeObserver"
+import {makeTask} from "../../helpers/taskFixtures"
 
 installFakeResizeObserver()
-
-function makeTask(overrides = {}) {
-  return {
-    id: "task-1",
-    branchId: "main",
-    milestoneId: null,
-    status: "in_progress",
-    content: "task",
-    minimized: false,
-    orderIndex: 1024,
-    scheduled: null,
-    estimatedTime: 0,
-    spentTime: 0,
-    tags: [],
-    attachments: [],
-    createdAt: "2026-01-01T00:00:00.000Z",
-    updatedAt: "2026-01-01T00:00:00.000Z",
-    deletedAt: null,
-    ...overrides,
-  }
-}
 
 function makeComment(overrides = {}) {
   return {
@@ -198,5 +178,37 @@ describe("MarkdownContent", () => {
 
     expect(bridge["shell:open-external"]).toHaveBeenCalledWith("https://example.com")
     expect(event.defaultPrevented).toBe(true)
+  })
+
+  it("keeps standalone task IDs as plain text unless taskChips is enabled", async () => {
+    const {default: MarkdownContent} = await import("../../../src/renderer/src/ui/common/(misc)/MarkdownContent.vue")
+    const {useTasksStore} = await import("../../../src/renderer/src/stores/tasks")
+    const liveId = "DT-tgYAT0g33lAVOWNooneHz"
+    const tasksStore = useTasksStore()
+    tasksStore.tasks = [makeTask({id: liveId, status: "in_progress"})]
+
+    wrapper = mount(MarkdownContent, {props: {content: `Check ${liveId}`}, attachTo: document.body})
+    await settle()
+
+    expect(wrapper.element.querySelector("[data-task-chip]")).toBeNull()
+    expect(wrapper.element.textContent).toContain(liveId)
+  })
+
+  it("emits open-task when a rendered task chip is clicked", async () => {
+    const {default: MarkdownContent} = await import("../../../src/renderer/src/ui/common/(misc)/MarkdownContent.vue")
+    const {useTasksStore} = await import("../../../src/renderer/src/stores/tasks")
+    const liveId = "DT-tgYAT0g33lAVOWNooneHz"
+    useTasksStore().tasks = [makeTask({id: liveId, status: "in_progress"})]
+
+    wrapper = mount(MarkdownContent, {props: {content: `Check ${liveId}`, taskChips: true}, attachTo: document.body})
+    await settle()
+
+    const chip = wrapper.element.querySelector("[data-task-chip]")
+    expect(chip).not.toBeNull()
+    expect(chip.textContent).toBe("ooneHz")
+
+    chip.dispatchEvent(new MouseEvent("click", {bubbles: true, cancelable: true}))
+    await nextTick()
+    expect(wrapper.emitted("open-task")).toEqual([[liveId]])
   })
 })

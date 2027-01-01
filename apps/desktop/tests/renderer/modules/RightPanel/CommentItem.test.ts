@@ -3,10 +3,11 @@ import {createPinia, setActivePinia} from "pinia"
 import {afterEach, beforeEach, describe, expect, it, vi} from "vitest"
 
 import {useBaseModal} from "@/composables/useBaseModal"
+import {useTasksStore} from "@/stores/tasks"
 import CommentItem from "@/ui/modules/RightPanel/{fragments}/Comments/{fragments}/CommentItem"
 import {enableAutoUnmount, mount} from "@vue/test-utils"
 import {mockBridgeIPC} from "../../../helpers/bridgeIPC"
-import {makeTaskComment} from "../../../helpers/taskFixtures"
+import {makeTask, makeTaskComment} from "../../../helpers/taskFixtures"
 
 enableAutoUnmount(afterEach)
 
@@ -65,6 +66,16 @@ describe("CommentItem", () => {
     await image.trigger("error")
     await wrapper.get('[type="button"]').trigger("click")
     expect(wrapper.get('[alt="attachment"]').attributes("src")).toMatch(/^daily:\/\/file\/example\?retry=\d+$/)
+    expect(wrapper.emitted("edit")).toBeUndefined()
+  })
+
+  it("renders live task IDs as interactive chips and emits open-task without requesting an edit", async () => {
+    const targetId = "DT-tgYAT0g33lAVOWNooneHz"
+    useTasksStore().tasks = [makeTask({id: targetId, content: "Referenced task", status: "in_progress"})]
+    const {wrapper} = await setup(`See ${targetId}`)
+
+    await wrapper.get(`[data-task-chip="${targetId}"]`).trigger("click")
+    expect(wrapper.emitted("open-task")).toEqual([[targetId]])
     expect(wrapper.emitted("edit")).toBeUndefined()
   })
 })

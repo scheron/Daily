@@ -13,9 +13,10 @@ import {getTaskTitle} from "@/ui/modules/RightPanel/utils/getTaskTitle"
 import ConfirmPopup from "@/ui/overlays/ConfirmPopup.vue"
 import {useSubtaskWrite} from "./composables/useSubtaskWrite"
 
-import type {Subtask} from "@daily/protocol"
+import type {Subtask, Task} from "@daily/protocol"
 
 const props = defineProps<{subtaskId?: Subtask["id"]}>()
+const emit = defineEmits<{"open-task": [taskId: Task["id"]]}>()
 
 const taskEditorStore = useTaskEditorStore()
 const editorRef = useTemplateRef<InstanceType<typeof MarkdownEditor>>("editor")
@@ -42,6 +43,10 @@ function back() {
   }
 }
 
+function flush(): Promise<boolean> {
+  return saved ? saved.flush() : Promise.resolve(true)
+}
+
 function onDelete() {
   void saved?.remove()
 }
@@ -54,10 +59,12 @@ onMounted(async () => {
   await nextTick()
   editorRef.value?.focus()
 })
+
+defineExpose({flush})
 </script>
 
 <template>
-  <div class="flex min-h-0 flex-1 flex-col" @keydown.esc.capture.exact="!saved && onEscape($event)">
+  <div class="flex min-h-0 flex-1 flex-col" @keydown.esc.capture.exact="onEscape">
     <div class="h-toolbar flex shrink-0 items-center gap-2 px-4" style="-webkit-app-region: no-drag">
       <BaseButton class="min-w-0 shrink" variant="ghost" icon="chevron-left" size="sm" tooltip="Back (Esc)" aria-label="Back" @click="back">
         <span class="truncate">{{ parentTitle }}</span>
@@ -102,9 +109,11 @@ onMounted(async () => {
             ref="editor"
             grow
             attachments
+            task-chips
             :content="content"
             :readonly="saved ? saved.isDeleting.value : taskEditorStore.subtaskDraft?.saving"
             @update:content="onContentChange"
+            @open-task="emit('open-task', $event)"
           />
         </div>
       </div>

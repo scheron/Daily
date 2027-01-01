@@ -94,5 +94,5 @@ export function useCommentWrite(commentId: TaskComment["id"]) {
 
   onBeforeUnmount(() => void flush())
 
-  return {content, onContentChange, back, remove}
+  return {content, onContentChange, flush, back, remove}
 }

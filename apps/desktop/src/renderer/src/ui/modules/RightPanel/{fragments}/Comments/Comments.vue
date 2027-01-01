@@ -11,7 +11,9 @@ import {toActivityDateLabel} from "./utils/toActivityDateLabel"
 import CommentItem from "./{fragments}/CommentItem"
 import HistoryEvent from "./{fragments}/HistoryEvent"
 
-import type {TaskComment} from "@daily/protocol"
+import type {Task, TaskComment} from "@daily/protocol"
+
+const emit = defineEmits<{"open-task": [taskId: Task["id"]]}>()
 
 let editButton: HTMLElement | null = null
 
@@ -85,6 +87,7 @@ watch(nestedTarget, async (target, previous) => {
             :comment="item.comment"
             @edit="editComment(item.comment.id, $event)"
             @remove="removeComment(item.comment.id)"
+            @open-task="emit('open-task', $event)"
           />
           <HistoryEvent v-else-if="item.event" :event="item.event" :today="today" />
         </template>

@@ -55,7 +55,7 @@ const relations = computed(() => {
 useMarkdownPreview(
   contentRef,
   toRef(() => props.task.content),
-  shallowRef({isCompact: false, isReadOnly: true}),
+  shallowRef({isCompact: false, isReadOnly: true, taskChips: true}),
 )
 
 function columnFor(status: TaskStatus) {

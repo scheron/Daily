@@ -226,6 +226,50 @@ describe("renderMarkdownPreview", () => {
     expect(codeBlock?.querySelector("span")).toBeNull()
     expect(languagesLoaded).toBeNull()
   })
+
+  it("renders live standalone task IDs as interactive chips while skipping code, links, unknown and legacy IDs", () => {
+    const liveId = "DT-tgYAT0g33lAVOWNooneHz"
+    const unknownId = "DT-aaaaaaaaaaaaaaaaaaaaa"
+    const legacyId = "tgYAT0g33lAVOWNooneHz"
+    const source = [
+      `See ${liveId}, **${liveId}**, ${unknownId} and ${legacyId}.`,
+      `Code \`${liveId}\` and [${liveId}](https://example.test/${liveId}).`,
+      "```ts",
+      `const id = "${liveId}"`,
+      "```",
+    ].join("\n\n")
+
+    const {element} = renderMarkdownPreview(source, {
+      isCompact: false,
+      resolveTaskChip: (id) =>
+        id === liveId ? {id: liveId, hash: "ooneHz", status: "in_progress", icon: "fire", label: "In Progress"} : null,
+    })
+
+    const chips = Array.from(element.querySelectorAll<HTMLElement>("[data-task-chip]"))
+    expect(chips).toHaveLength(2)
+    expect(chips.map((chip) => [chip.dataset.taskChip, chip.getAttribute("aria-label"), chip.textContent])).toEqual([
+      [liveId, "Open task ooneHz (In Progress)", "ooneHz"],
+      [liveId, "Open task ooneHz (In Progress)", "ooneHz"],
+    ])
+    expect(element.querySelector("code")?.textContent).toBe(liveId)
+    expect(element.querySelector("a")?.textContent).toBe(liveId)
+    expect(element.querySelector('[data-language="typescript"]')?.textContent).toContain(liveId)
+    expect(element.textContent).toContain(unknownId)
+    expect(element.textContent).toContain(legacyId)
+  })
+
+  it("renders read-only non-interactive chips when isReadOnly is true", () => {
+    const liveId = "DT-tgYAT0g33lAVOWNooneHz"
+    const {element} = renderMarkdownPreview(`Follow up on ${liveId}`, {
+      isCompact: false,
+      isReadOnly: true,
+      resolveTaskChip: (id) => (id === liveId ? {id: liveId, hash: "ooneHz", status: "done", icon: "check-check", label: "Done"} : null),
+    })
+
+    expect(element.querySelector("[data-task-chip]")).toBeNull()
+    expect(element.textContent).toContain("ooneHz")
+    expect(element.textContent).not.toContain(liveId)
+  })
 })
 
 function makeMatch(source: string, value: string, from = source.indexOf(value)): SearchMatch {

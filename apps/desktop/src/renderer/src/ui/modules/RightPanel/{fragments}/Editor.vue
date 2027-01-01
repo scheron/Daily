@@ -5,6 +5,10 @@ import {useTaskEditorStore} from "@/stores/task-editor"
 import MarkdownEditor from "@/ui/common/(editors)/MarkdownEditor"
 import {useTaskEditor} from "@/ui/modules/RightPanel/composables/useTaskEditor"
 
+import type {Task} from "@daily/protocol"
+
+const emit = defineEmits<{"open-task": [taskId: Task["id"]]}>()
+
 const taskEditorStore = useTaskEditorStore()
 
 const editorRef = useTemplateRef<InstanceType<typeof MarkdownEditor>>("editor")
@@ -30,6 +34,15 @@ watch(
 
 <template>
   <div v-if="activeTask" class="min-h-40 flex-1 cursor-text px-4 py-4" @click="focusFromBlank">
-    <MarkdownEditor ref="editor" grow :task="activeTask" :content="localContent" @update:content="onBodyChange" @patch="taskEditorStore.patch" />
+    <MarkdownEditor
+      ref="editor"
+      grow
+      task-chips
+      :task="activeTask"
+      :content="localContent"
+      @update:content="onBodyChange"
+      @patch="taskEditorStore.patch"
+      @open-task="emit('open-task', $event)"
+    />
   </div>
 </template>

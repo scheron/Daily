@@ -10,5 +10,5 @@
 - [settings](settings.md) (1 rule) — The Settings window where users configure Daily and view app information.
 - [sync](sync.md) (4 rules) — How the app and a sync provider exchange snapshots, and what survives slow or broken connections.
 - [task-copy](task-copy.md) (2 rules) — Copying a whole task with its subtasks to the clipboard for agents and editors.
-- [task-editor](task-editor.md) (2 rules) — Editing a task and its properties and subtasks in the task panel.
+- [task-editor](task-editor.md) (3 rules) — Editing a task and its properties and subtasks in the task panel.
 - [task-search](task-search.md) (6 rules) — Text search over tasks, with filters, ranking and pages.

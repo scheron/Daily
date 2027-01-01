@@ -1,6 +1,6 @@
 import {describe, expect, it} from "vitest"
 
-import {openTaskLink} from "@/ui/views/Assistant/{fragments}/ChatMessage/{fragments}/ChatMarkdown/utils/openTaskLink"
+import {openTaskLink} from "@/ui/views/Assistant/{fragments}/ChatMessage/utils/openTaskLink"
 import {mockBridgeIPC} from "../../../helpers/bridgeIPC"
 
 const FIRST_ID = "DT-AbCdEfGhIjKlMnOpQr012"

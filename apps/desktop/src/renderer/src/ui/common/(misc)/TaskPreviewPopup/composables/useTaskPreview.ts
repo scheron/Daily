@@ -3,17 +3,20 @@ import {useEventListener} from "@vueuse/core"
 
 import {useBaseModal} from "@/composables/useBaseModal"
 import {useTasksStore} from "@/stores/tasks"
-import {autoUpdate, flip, hide, offset, shift, useFloating} from "@floating-ui/vue"
+import {autoUpdate, flip, hide, offset, shift, size, useFloating} from "@floating-ui/vue"
 
 import type {Task} from "@daily/protocol"
+import type {Placement} from "@floating-ui/vue"
 import type {MaybeRefOrGetter} from "vue"
+import type {TaskPreviewPlacement} from "../types"
 
 export function useTaskPreview(
   previewElement: MaybeRefOrGetter<HTMLElement | null>,
   alignment: MaybeRefOrGetter<HTMLElement | null>,
-  placement: MaybeRefOrGetter<"left" | "top-end">,
+  placement: MaybeRefOrGetter<TaskPreviewPlacement>,
 ) {
   const gutter = 8
+  const maxHeight = 592
   let pendingAnchor: HTMLElement | null = null
   let showTimer: number | undefined
   let hideTimer: number | undefined
@@ -25,7 +28,11 @@ export function useTaskPreview(
   const active = shallowRef<{taskId: Task["id"]; anchor: HTMLElement} | null>(null)
 
   const anchor = computed(() => active.value?.anchor ?? null)
-  const previewTask = computed(() => (active.value ? tasksStore.findTaskById(active.value.taskId) : null))
+  const previewTask = computed(() => {
+    if (!active.value) return null
+    const task = tasksStore.findTaskById(active.value.taskId)
+    return task && !task.deletedAt ? task : null
+  })
 
   const {floatingStyles, isPositioned, middlewareData} = useFloating(anchor, previewRef, {
     open: computed(() => active.value !== null),
@@ -40,10 +47,16 @@ export function useTaskPreview(
       }),
       flip(({initialPlacement}) => ({
         crossAxis: false,
-        fallbackPlacements: initialPlacement === "left" ? ["top", "bottom", "right"] : ["left", "bottom-end", "right"],
+        fallbackPlacements: fallbackPlacementsFor(initialPlacement),
         padding: gutter,
       })),
       shift({padding: gutter}),
+      size({
+        padding: gutter,
+        apply({availableHeight, elements}) {
+          elements.floating.style.maxHeight = `${Math.max(0, Math.min(maxHeight, Math.floor(availableHeight)))}px`
+        },
+      }),
       hide(),
     ],
     whileElementsMounted: autoUpdate,
@@ -61,20 +74,22 @@ export function useTaskPreview(
     if (!(event.target instanceof Node) || !previewRef.value?.contains(event.target)) hidePreview()
   })
 
-  function showPreview(taskId: Task["id"], event: PointerEvent | FocusEvent) {
-    const target = event.currentTarget
+  function showPreview(taskId: Task["id"], event: PointerEvent | FocusEvent, anchorElement?: HTMLElement) {
+    const target = anchorElement ?? event.currentTarget
     if (!(target instanceof HTMLElement)) return
     if (event instanceof PointerEvent && event.pointerType === "touch") return
-    if (event.type === "focus" && !target.matches(":focus-visible")) return
+    const isFocus = event.type === "focus" || event.type === "focusin"
+    if (isFocus && !target.matches(":focus-visible")) return
 
     cancelShow()
-    if (anchor.value === target) {
+    if (anchor.value === target && active.value?.taskId === taskId) {
       holdPreview()
       return
     }
 
-    if (event.type === "focus") {
+    if (isFocus) {
       holdPreview()
+      previewRef.value?.style.removeProperty("max-height")
       active.value = {taskId, anchor: target}
       return
     }
@@ -84,13 +99,17 @@ export function useTaskPreview(
     showTimer = window.setTimeout(() => {
       pendingAnchor = null
       holdPreview()
-      if (target.isConnected) active.value = {taskId, anchor: target}
+      if (target.isConnected) {
+        previewRef.value?.style.removeProperty("max-height")
+        active.value = {taskId, anchor: target}
+      }
     }, 350)
   }
 
-  function leavePreview(event: PointerEvent | FocusEvent) {
-    if (event.currentTarget === pendingAnchor) cancelShow()
-    if (event.currentTarget === anchor.value) scheduleHide()
+  function leavePreview(event: PointerEvent | FocusEvent, anchorElement?: HTMLElement) {
+    const target = anchorElement ?? event.currentTarget
+    if (target === pendingAnchor) cancelShow()
+    if (target === anchor.value) scheduleHide()
   }
 
   function holdPreview() {
@@ -118,4 +137,10 @@ export function useTaskPreview(
   onBeforeUnmount(hidePreview)
 
   return {previewTask, isPreviewVisible, floatingStyles, showPreview, leavePreview, holdPreview, scheduleHide, hidePreview}
+}
+
+function fallbackPlacementsFor(initialPlacement: Placement): Placement[] {
+  if (initialPlacement === "left") return ["top", "bottom", "right"]
+  if (initialPlacement === "top") return ["bottom"]
+  return ["left", "bottom-end", "right"]
 }

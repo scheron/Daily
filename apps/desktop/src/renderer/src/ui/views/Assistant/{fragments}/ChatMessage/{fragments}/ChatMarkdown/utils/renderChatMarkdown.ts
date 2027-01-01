@@ -4,8 +4,15 @@ import MarkdownIt from "markdown-it"
 import {ASSISTANT_TASK_URL_PREFIX} from "@shared/constants/assistant"
 import {STANDALONE_ASSISTANT_TASK_ID_REGEX} from "@shared/constants/regex"
 import {isAssistantTaskId} from "@shared/utils/tasks/isAssistantTaskId"
+import {createTaskChipElement} from "@/utils/tasks/createTaskChipElement"
 
+import type {TaskChipData, TaskChipResolver} from "@/types/tasks"
 import type MarkdownToken from "markdown-it/lib/token.mjs"
+
+type RenderChatMarkdownOptions = {
+  taskLinks?: boolean
+  resolveTaskChip?: TaskChipResolver
+}
 
 const md: MarkdownIt = new MarkdownIt({
   html: false,
@@ -21,27 +28,40 @@ const md: MarkdownIt = new MarkdownIt({
   },
 })
 
+md.renderer.rules.task_chip = renderTaskChipRule
+
 md.core.ruler.after("text_join", "assistant_task_links", (state) => {
-  const {taskLinks} = state.env
+  const {taskLinks, resolveTaskChip} = state.env as {taskLinks: boolean; resolveTaskChip?: TaskChipResolver}
   for (const token of state.tokens) {
-    if (token.children) token.children = linkTaskIds(token.children, state.Token, taskLinks)
+    if (token.children) token.children = transformTaskReferences(token.children, state.Token, taskLinks, resolveTaskChip)
   }
 })
 
-export function renderChatMarkdown(text: string, taskLinks = false): string {
-  return md.render(text, {taskLinks})
+export function renderChatMarkdown(text: string, options: RenderChatMarkdownOptions = {}): string {
+  return md.render(text, {
+    taskLinks: options.taskLinks ?? false,
+    ...(options.resolveTaskChip ? {resolveTaskChip: options.resolveTaskChip} : {}),
+  })
 }
 
-function linkTaskIds(tokens: MarkdownToken[], Token: typeof MarkdownToken, taskLinks: boolean) {
+function renderTaskChipRule(tokens: MarkdownToken[], idx: number): string {
+  return createTaskChipElement(tokens[idx].meta as TaskChipData).outerHTML
+}
+
+function transformTaskReferences(
+  tokens: MarkdownToken[],
+  Token: typeof MarkdownToken,
+  taskLinks: boolean,
+  resolveTaskChip?: TaskChipResolver,
+) {
   // Formatting markers do not break a visible word.
   const chunks = tokens.map((token) => (token.type === "text" ? token.content : token.nesting ? "" : " "))
-  const matches = chunks.join("").matchAll(STANDALONE_ASSISTANT_TASK_ID_REGEX)
-  let match = taskLinks ? matches.next().value : undefined
+  const matches = taskLinks && resolveTaskChip ? chunks.join("").matchAll(STANDALONE_ASSISTANT_TASK_ID_REGEX) : null
+  let match = matches ? (matches.next().value ?? null) : null
   let offset = 0
-  let linkDepth: number | null = null
+  let activeMatchEnd: number | null = null
   let inLink = false
   let hideLink = false
-  const marks: MarkdownToken[] = []
 
   return tokens.flatMap((token, index) => {
     const start = offset
@@ -50,71 +70,75 @@ function linkTaskIds(tokens: MarkdownToken[], Token: typeof MarkdownToken, taskL
     if (token.type === "link_open") {
       const href = token.attrGet("href") ?? ""
       inLink = true
-      hideLink =
-        href.toLowerCase().startsWith("daily:") &&
-        !(taskLinks && href.startsWith(ASSISTANT_TASK_URL_PREFIX) && isAssistantTaskId(href.slice(ASSISTANT_TASK_URL_PREFIX.length)))
+      const isDailyScheme = href.toLowerCase().startsWith("daily:")
+      const isValidTaskLink =
+        taskLinks && href.startsWith(ASSISTANT_TASK_URL_PREFIX) && isAssistantTaskId(href.slice(ASSISTANT_TASK_URL_PREFIX.length))
+      hideLink = isDailyScheme && !isValidTaskLink
       token.hidden = hideLink
+      if (isValidTaskLink && token.attrs) {
+        token.attrs = token.attrs.filter(([name]) => name !== "title")
+      }
     } else if (token.type === "link_close") {
       token.hidden = hideLink
       inLink = false
-    } else if (token.nesting === 1) marks.push(token)
-    else if (token.nesting === -1) marks.pop()
+    }
 
-    if (token.type !== "text" || !match || match.index >= offset) return [token]
+    if (token.type !== "text") return [token]
+    if (activeMatchEnd === null && (!match || match.index >= offset)) return [token]
 
-    const linked: MarkdownToken[] = []
+    const out: MarkdownToken[] = []
     let cursor = 0
+    let modified = false
+
+    if (activeMatchEnd !== null) {
+      modified = true
+      cursor = Math.min(activeMatchEnd - start, token.content.length)
+      if (activeMatchEnd <= offset) activeMatchEnd = null
+    }
+
     while (match && match.index < offset) {
       const id = match[0]
       const from = match.index - start
       const to = from + id.length
-      if (!inLink && from >= 0) {
-        linkDepth = sharedMarkDepth(index, match.index + id.length)
-      }
+      const matchEnd = match.index + id.length
+      match = matches!.next().value ?? null
 
-      if (linkDepth !== null && from >= 0) {
-        if (cursor < from) linked.push(textToken(token.content.slice(cursor, from)))
-        const open = new Token("link_open", "a", 1)
-        open.attrSet("href", ASSISTANT_TASK_URL_PREFIX + id)
-        insertLinkBoundary(linked, open, linkDepth)
-        cursor = from
-      }
+      if (inLink || from < cursor || overlapsLink(index, matchEnd)) continue
 
-      if (linkDepth !== null) {
-        linked.push(textToken(token.content.slice(cursor, to)))
+      const chip = resolveTaskChip!(id)
+      if (!chip) continue
+
+      modified = true
+      if (cursor < from) out.push(textToken(token.content.slice(cursor, from)))
+      out.push(chipToken(chip))
+
+      if (to <= token.content.length) {
         cursor = to
-        if (to <= token.content.length) {
-          insertLinkBoundary(linked, new Token("link_close", "a", -1), linkDepth)
-          linkDepth = null
-        }
+      } else {
+        cursor = token.content.length
+        activeMatchEnd = matchEnd
+        break
       }
-
-      if (to > token.content.length) break
-      match = matches.next().value
     }
-    if (!linked.length) return [token]
-    if (cursor < token.content.length) linked.push(textToken(token.content.slice(cursor)))
-    return linked
+
+    if (!modified) return [token]
+    if (cursor < token.content.length) out.push(textToken(token.content.slice(cursor)))
+    return out
   })
 
-  function sharedMarkDepth(index: number, end: number) {
-    let depth = marks.length
-    let shared = depth
+  function overlapsLink(index: number, end: number) {
     let position = offset
-    for (let next = index + 1; position < end; next++) {
-      const token = tokens[next]
-      if (token.tag === "a") return null
-      depth += token.nesting
-      shared = Math.min(shared, depth)
+    for (let next = index + 1; position < end && next < tokens.length; next++) {
+      if (tokens[next].tag === "a") return true
       position += chunks[next].length
     }
-    return shared
+    return false
   }
 
-  function insertLinkBoundary(tokens: MarkdownToken[], boundary: MarkdownToken, depth: number) {
-    const split = marks.slice(depth)
-    for (const mark of split.toReversed()) tokens.push(new Token(mark.type.replace("_open", "_close"), mark.tag, -1))
-    tokens.push(boundary, ...split)
+  function chipToken(chip: TaskChipData) {
+    const token = new Token("task_chip", "", 0)
+    token.meta = chip
+    return token
   }
 
   function textToken(content: string) {

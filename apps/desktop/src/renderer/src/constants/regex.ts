@@ -18,6 +18,8 @@ export const MARKDOWN_BOLD_OR_STRIKE_REGEX = /(\*\*|~~)(?=\S)(.+?)(?<=\S)\1/g
 export const MARKDOWN_CHECKBOX_PREFIX_REGEX = /^\[[ xX]\][ \t]*/
 export const MARKDOWN_DESTINATION_BRACKETS_REGEX = /[\s()<>]/
 export const MARKDOWN_DESTINATION_ESCAPE_REGEX = /[\\<>]/g
+export const MARKDOWN_FENCE_CLOSE_REGEX = /^ {0,3}(`{3,}|~{3,})$/
+export const MARKDOWN_FENCE_OPEN_REGEX = /^ {0,3}(`{3,}|~{3,})/
 export const MARKDOWN_FENCE_OPENER_REGEX = /^[ \t]{0,3}(\x60{3,}|~{3,})/
 export const MARKDOWN_HEADING_PREFIX_REGEX = /^ {0,3}#{1,6}[ \t]+/
 export const MARKDOWN_IMAGE_DIMENSIONS_REGEX = /\s*=(\d+)x(\d+)$/

@@ -1,15 +1,35 @@
 <script setup lang="ts">
 import {computed} from "vue"
 
-import {openTaskLink} from "./utils/openTaskLink"
+import {ASSISTANT_TASK_URL_PREFIX} from "@shared/constants/assistant"
+import {useTasksStore} from "@/stores/tasks"
+import {resolveTaskChip} from "@/utils/tasks/resolveTaskChip"
+import {openTaskLink} from "../../utils/openTaskLink"
 import {renderChatMarkdown} from "./utils/renderChatMarkdown"
 
 const props = defineProps<{text?: string; taskLinks?: boolean}>()
 
-const rendered = computed(() => renderChatMarkdown(props.text ?? "", props.taskLinks))
+const tasksStore = useTasksStore()
+
+const rendered = computed(() =>
+  renderChatMarkdown(props.text ?? "", {
+    taskLinks: props.taskLinks,
+    resolveTaskChip: (taskId) => resolveTaskChip(taskId, tasksStore.findTaskById),
+  }),
+)
 
 function onTaskLink(event: MouseEvent) {
   if (!(event.target instanceof Element)) return
+
+  const chip = event.target.closest<HTMLElement>("[data-task-chip]")
+  if (chip) {
+    const taskId = chip.dataset.taskChip
+    if (taskId && openTaskLink(ASSISTANT_TASK_URL_PREFIX + taskId, {taskLinks: props.taskLinks, button: event.button})) {
+      event.preventDefault()
+    }
+    return
+  }
+
   const href = event.target.closest("a")?.getAttribute("href")
   if (openTaskLink(href, {taskLinks: props.taskLinks, button: event.button})) event.preventDefault()
 }

@@ -4,7 +4,17 @@ import {useTemplateRef} from "vue"
 import {useTaskPreview} from "./composables/useTaskPreview"
 import TaskPreview from "./{fragments}/TaskPreview.vue"
 
-const props = defineProps<{id: string; alignment?: HTMLElement | null; placement?: "left" | "top-end"}>()
+import type {Ref} from "vue"
+import type {TaskPreviewPlacement} from "./types"
+
+type TaskPreviewPopupExpose = {
+  isVisible: Readonly<Ref<boolean>>
+  show: ReturnType<typeof useTaskPreview>["showPreview"]
+  leave: ReturnType<typeof useTaskPreview>["leavePreview"]
+  hide: ReturnType<typeof useTaskPreview>["hidePreview"]
+}
+
+const props = defineProps<{id: string; alignment?: HTMLElement | null; placement?: TaskPreviewPlacement}>()
 
 const previewRef = useTemplateRef("preview")
 
@@ -13,6 +23,13 @@ const {previewTask, isPreviewVisible, floatingStyles, showPreview, leavePreview,
   () => props.alignment ?? null,
   () => props.placement ?? "left",
 )
+
+defineExpose<TaskPreviewPopupExpose>({
+  isVisible: isPreviewVisible,
+  show: showPreview,
+  leave: leavePreview,
+  hide: hidePreview,
+})
 </script>
 
 <template>

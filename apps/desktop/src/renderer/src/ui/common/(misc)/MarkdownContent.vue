@@ -6,6 +6,8 @@ import {useMarkdownPreview} from "@/composables/useMarkdownPreview"
 import {useImagePreviewModal} from "@/ui/overlays/ImagePreviewModal"
 import {cn} from "@/utils/ui/tailwindcss"
 
+import type {Task} from "@daily/protocol"
+
 const props = withDefaults(
   defineProps<{
     content: string
@@ -13,15 +15,19 @@ const props = withDefaults(
     minimizable?: boolean
     /** Long lines of a code block are cut off instead of getting a scrollbar, so a horizontal gesture over the content reaches the container behind it. */
     clipCode?: boolean
+    /** Renders live standalone `DT-…` task IDs as interactive inline chips. */
+    taskChips?: boolean
   }>(),
-  {minimizable: true, clipCode: false},
+  {minimizable: true, clipCode: false, taskChips: false},
 )
+
+const emit = defineEmits<{"open-task": [taskId: Task["id"]]}>()
 
 const containerRef = useTemplateRef<HTMLDivElement>("container")
 const content = toRef(props, "content")
 const minimizable = toRef(props, "minimizable")
 
-const previewOptions = computed(() => ({isCompact: false, isCodeClipped: props.clipCode}))
+const previewOptions = computed(() => ({isCompact: false, isCodeClipped: props.clipCode, taskChips: props.taskChips}))
 
 const {open: openImagePreview} = useImagePreviewModal()
 const contentElementRef = useMarkdownPreview(containerRef, content, previewOptions)
@@ -32,6 +38,15 @@ const markdownViewClass = computed(() => cn("markdown-view", {"is-minimized": sh
 function onContentClick(event: MouseEvent) {
   const target = event.target
   if (!(target instanceof Element)) return
+
+  const chip = target.closest<HTMLElement>("[data-task-chip]")
+  const taskId = chip?.dataset.taskChip
+  if (chip && taskId && containerRef.value?.contains(chip)) {
+    event.preventDefault()
+    event.stopPropagation()
+    emit("open-task", taskId)
+    return
+  }
 
   const image = target.closest("img")
   if (!(image instanceof HTMLImageElement)) return
